@@ -1,0 +1,2492 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>空间清理 · 原型</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      min-height: 660px;
+      height: 100%;
+      font-family: "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    .app-shell[data-preset="mocha"] {
+      --bg: #1e1e2e;
+      --surface: #252538;
+      --surface-elevated: #2d2e44;
+      --sidebar: #181825;
+      --border: #33354c;
+      --hairline: rgba(205, 214, 244, 0.075);
+      --text: #cdd6f4;
+      --secondary: #9399b2;
+      --muted: #686e88;
+      --accent: #cba6f7;
+      --accent-rgb: 203, 166, 247;
+      --on-accent: #11111b;
+      --selected: #312a46;
+      --hover: rgba(205, 214, 244, 0.05);
+      --safe: #a6e3a1;
+      --safe-rgb: 166, 227, 161;
+      --review: #f9e2af;
+      --review-rgb: 249, 226, 175;
+      --danger: #f38ba8;
+      --danger-rgb: 243, 139, 168;
+      --info: #89b4fa;
+      --backdrop: rgba(9, 10, 17, 0.62);
+      --shadow-lg: 0 18px 42px rgba(0, 0, 0, 0.46);
+    }
+
+    .app-shell[data-preset="ocean"] {
+      --bg: #141923;
+      --surface: #1b2230;
+      --surface-elevated: #232c3e;
+      --sidebar: #10141d;
+      --border: #2a354b;
+      --hairline: rgba(226, 232, 240, 0.075);
+      --text: #e2e8f0;
+      --secondary: #94a3b8;
+      --muted: #64748b;
+      --accent: #60a5fa;
+      --accent-rgb: 96, 165, 250;
+      --on-accent: #0b1120;
+      --selected: rgba(96, 165, 250, 0.15);
+      --hover: rgba(226, 232, 240, 0.05);
+      --safe: #34d399;
+      --safe-rgb: 52, 211, 153;
+      --review: #fbbf24;
+      --review-rgb: 251, 191, 36;
+      --danger: #fb7185;
+      --danger-rgb: 251, 113, 133;
+      --info: #38bdf8;
+      --backdrop: rgba(6, 10, 18, 0.65);
+      --shadow-lg: 0 18px 42px rgba(0, 0, 0, 0.48);
+    }
+
+    .app-shell[data-preset="light"] {
+      --bg: #f6f7fb;
+      --surface: #ffffff;
+      --surface-elevated: #f1f4fa;
+      --sidebar: #eef0f6;
+      --border: #dfe3ef;
+      --hairline: rgba(15, 23, 42, 0.07);
+      --text: #1c2030;
+      --secondary: #5b647d;
+      --muted: #8b94ab;
+      --accent: #5b5bd6;
+      --accent-rgb: 91, 91, 214;
+      --on-accent: #ffffff;
+      --selected: rgba(91, 91, 214, 0.11);
+      --hover: rgba(15, 23, 42, 0.04);
+      --safe: #15803d;
+      --safe-rgb: 21, 128, 61;
+      --review: #b45309;
+      --review-rgb: 180, 83, 9;
+      --danger: #dc2626;
+      --danger-rgb: 220, 38, 38;
+      --info: #2563eb;
+      --backdrop: rgba(15, 23, 42, 0.32);
+      --shadow-lg: 0 14px 36px rgba(15, 23, 42, 0.13);
+    }
+
+    .app-shell {
+      width: 100%;
+      min-height: 660px;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.45;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .mono {
+      font-family: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    button, input, select { font-family: inherit; color: inherit; }
+    button { background: none; border: none; cursor: pointer; }
+    button:disabled { opacity: 0.45; cursor: default; }
+
+    .scroll-y { overflow-y: auto; overflow-x: hidden; }
+    .scroll-y::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scroll-y::-webkit-scrollbar-track { background: transparent; }
+    .scroll-y::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--secondary) 26%, transparent);
+      border-radius: 999px;
+    }
+    .scroll-y::-webkit-scrollbar-thumb:hover {
+      background: color-mix(in srgb, var(--secondary) 48%, transparent);
+    }
+
+    .app-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: 224px;
+      flex-shrink: 0;
+      background: var(--sidebar);
+      border-right: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .sidebar-brand {
+      height: 48px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      border-bottom: 1px solid var(--hairline);
+      flex-shrink: 0;
+    }
+
+    .brand-badge {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, var(--info)));
+      color: var(--on-accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .brand-title {
+      font-size: 13.5px;
+      font-weight: 700;
+    }
+
+    .sidebar-content {
+      flex: 1;
+      min-height: 0;
+      padding: 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .nav-group-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      padding: 0 8px 6px;
+    }
+
+    .drive-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .drive-card {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      text-align: left;
+      transition: all 0.13s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .drive-card:hover { background: var(--hover); }
+    .drive-card.active {
+      background: var(--surface);
+      border-color: var(--border);
+    }
+
+    .drive-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .drive-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .drive-free {
+      font-size: 11px;
+      color: var(--secondary);
+      flex-shrink: 0;
+    }
+
+    .drive-card.warn .drive-free {
+      color: var(--danger);
+      font-weight: 600;
+    }
+
+    .mini-bar {
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--hairline);
+      overflow: hidden;
+    }
+
+    .mini-bar-fill {
+      height: 100%;
+      border-radius: inherit;
+      transition: width 0.3s ease;
+    }
+
+    .btn-pick-folder {
+      margin-top: 3px;
+      width: 100%;
+      height: 30px;
+      border-radius: 8px;
+      border: 1px dashed var(--border);
+      color: var(--secondary);
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: all 0.13s ease;
+    }
+
+    .btn-pick-folder:hover {
+      border-style: solid;
+      border-color: var(--accent);
+      color: var(--accent);
+      background: rgba(var(--accent-rgb), 0.08);
+    }
+
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-item {
+      width: 100%;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--text);
+      font-size: 12.5px;
+      transition: all 0.12s ease;
+    }
+
+    .nav-item:hover { background: var(--hover); }
+    .nav-item.active {
+      background: var(--selected);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .nav-icon {
+      color: var(--secondary);
+      display: flex;
+      align-items: center;
+      flex-shrink: 0;
+    }
+
+    .nav-item.active .nav-icon { color: var(--accent); }
+
+    .nav-label {
+      flex: 1;
+      text-align: left;
+    }
+
+    .nav-pill {
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--hover);
+      color: var(--secondary);
+    }
+
+    .nav-pill.safe {
+      background: rgba(var(--safe-rgb), 0.14);
+      color: var(--safe);
+      font-weight: 600;
+    }
+
+    /* Main Pane */
+    .main-pane {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+    }
+
+    .main-header {
+      height: 48px;
+      padding: 0 22px;
+      border-bottom: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .header-title {
+      font-size: 14px;
+      font-weight: 650;
+    }
+
+    .header-meta {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .theme-Cluster {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      gap: 4px;
+    }
+
+    .swatch-btn {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      opacity: 0.45;
+      transition: transform 0.12s ease, opacity 0.12s ease;
+    }
+    .swatch-btn:hover { opacity: 0.8; }
+    .swatch-btn.active {
+      opacity: 1;
+      box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--text);
+    }
+
+    .btn {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: all 0.12s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--surface-elevated);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: var(--on-accent);
+      border-color: transparent;
+      font-weight: 600;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--accent) 88%, #ffffff 12%);
+    }
+
+    .btn-lg {
+      height: 34px;
+      padding: 0 15px;
+      font-size: 12.5px;
+      border-radius: 8px;
+    }
+
+    .btn-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      color: var(--secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.12s ease;
+    }
+
+    .btn-icon:hover {
+      background: var(--hover);
+      color: var(--text);
+    }
+
+    .main-scroll {
+      flex: 1;
+      min-height: 0;
+      padding: 20px 24px 28px;
+    }
+
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* Storage Panorama Bar */
+    .panorama-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .panorama-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .panorama-metric {
+      font-size: 23px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .panorama-sub {
+      font-size: 12.5px;
+      color: var(--secondary);
+      margin-left: 10px;
+    }
+
+    .segmented-bar {
+      height: 10px;
+      width: 100%;
+      border-radius: 999px;
+      background: var(--bg);
+      display: flex;
+      gap: 2px;
+      overflow: hidden;
+    }
+
+    .seg-piece {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.35s ease;
+      min-width: 4px;
+    }
+
+    .seg-legend {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: var(--secondary);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .legend-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 2.5px;
+      flex-shrink: 0;
+    }
+
+    /* Groups & Lists */
+    .section-block {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--secondary);
+    }
+
+    .group-card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .group-header {
+      padding: 11px 14px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+
+    .group-header:hover { background: var(--hover); }
+
+    .group-icon-box {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .group-icon-box.safe { background: rgba(var(--safe-rgb), 0.13); color: var(--safe); }
+    .group-icon-box.review { background: rgba(var(--review-rgb), 0.14); color: var(--review); }
+
+    .group-info { flex: 1; min-width: 0; }
+    .group-title { font-size: 13px; font-weight: 600; }
+    .group-desc {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .group-size {
+      font-size: 13.5px;
+      font-weight: 700;
+      margin-right: 4px;
+    }
+
+    .group-items {
+      border-top: 1px solid var(--hairline);
+      background: color-mix(in srgb, var(--bg) 45%, var(--surface));
+      padding: 5px 8px 7px;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .checkbox {
+      width: 16px;
+      height: 16px;
+      border-radius: 4.5px;
+      border: 1.5px solid color-mix(in srgb, var(--secondary) 55%, transparent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: all 0.12s ease;
+    }
+    .checkbox:hover { border-color: var(--accent); }
+    .checkbox.checked {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--on-accent);
+    }
+    .checkbox.partial {
+      background: rgba(var(--accent-rgb), 0.18);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .item-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      transition: background 0.1s ease;
+    }
+    .item-row:hover { background: var(--hover); }
+    .item-row .row-hover-tools {
+      opacity: 0;
+      transition: opacity 0.12s ease;
+      display: flex;
+      align-items: center;
+    }
+    .item-row:hover .row-hover-tools { opacity: 1; }
+
+    .item-main { flex: 1; min-width: 0; }
+    .item-name-line { display: flex; align-items: center; gap: 7px; }
+    .item-name {
+      font-size: 12.5px;
+      font-weight: 550;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .item-path {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .item-bar-track {
+      margin-top: 4px;
+      height: 3px;
+      width: 100%;
+      max-width: 220px;
+      border-radius: 999px;
+      background: var(--hairline);
+      overflow: hidden;
+    }
+    .item-bar-fill { height: 100%; border-radius: inherit; }
+
+    .meta-tag {
+      font-size: 11px;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+    .meta-badge {
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: var(--surface-elevated);
+      color: var(--secondary);
+      flex-shrink: 0;
+    }
+    .meta-badge.warn {
+      background: rgba(var(--review-rgb), 0.14);
+      color: var(--review);
+    }
+
+    .item-size-col {
+      width: 76px;
+      text-align: right;
+      font-size: 13px;
+      font-weight: 650;
+      flex-shrink: 0;
+    }
+
+    /* Filters */
+    .filter-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .chip-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .chip {
+      height: 28px;
+      padding: 0 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      color: var(--secondary);
+      transition: all 0.12s ease;
+    }
+    .chip:hover { background: var(--hover); color: var(--text); }
+    .chip.active {
+      background: var(--selected);
+      border-color: rgba(var(--accent-rgb), 0.42);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .filter-controls { display: flex; align-items: center; gap: 8px; }
+    .select-box, .search-box-input {
+      height: 29px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      outline: none;
+    }
+    .select-box { padding: 0 9px; cursor: pointer; }
+    .search-wrap { position: relative; display: flex; align-items: center; }
+    .search-wrap-icon { position: absolute; left: 9px; color: var(--muted); pointer-events: none; display: flex; }
+    .search-box-input { width: 180px; padding: 0 10px 0 28px; }
+    .search-box-input:focus, .select-box:focus { border-color: var(--accent); }
+
+    .list-card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 13px;
+      overflow: hidden;
+    }
+    .list-card-body { padding: 5px 7px; }
+
+    /* Protected System Row */
+    .protected-card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 11px;
+      padding: 10px 14px;
+    }
+    .protected-toggle {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--secondary);
+      font-size: 12px;
+    }
+    .protected-list {
+      margin-top: 9px;
+      padding-top: 9px;
+      border-top: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .protected-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+
+    /* Directory Usage Split */
+    .explorer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .breadcrumbs { display: flex; align-items: center; gap: 3px; overflow-x: auto; min-width: 0; }
+    .crumb-btn {
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      color: var(--secondary);
+      white-space: nowrap;
+    }
+    .crumb-btn:hover { background: var(--hover); color: var(--text); }
+    .crumb-btn.current {
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .mode-switch {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .mode-btn {
+      padding: 3px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      color: var(--secondary);
+    }
+    .mode-btn.active {
+      background: var(--selected);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .explorer-grid {
+      display: grid;
+      grid-template-columns: 340px minmax(0, 1fr);
+      gap: 14px;
+      min-height: 410px;
+    }
+    @media (max-width: 840px) {
+      .explorer-grid { grid-template-columns: 1fr; }
+    }
+
+    .chart-stage {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 13px;
+      padding: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .sunburst-box {
+      position: relative;
+      width: 284px;
+      height: 284px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .sunburst-arc { cursor: pointer; transition: opacity 0.14s ease, filter 0.14s ease; }
+    .sunburst-arc:hover { filter: brightness(1.1); }
+    .sunburst-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      text-align: center;
+      padding: 0 88px;
+    }
+
+    .treemap-box {
+      position: relative;
+      width: 100%;
+      height: 296px;
+      border-radius: 9px;
+      background: var(--bg);
+      padding: 3px;
+    }
+    .tm-tile {
+      position: absolute;
+      border-radius: 7px;
+      padding: 8px 10px;
+      overflow: hidden;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: filter 0.12s ease;
+    }
+    .tm-tile:hover { filter: brightness(1.12); z-index: 2; }
+
+    /* Empty / Scan States */
+    .empty-card {
+      max-width: 480px;
+      margin: 64px auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 24px;
+      text-align: center;
+    }
+    .scan-bar-wrap {
+      margin: 18px 0 14px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--bg);
+      overflow: hidden;
+      position: relative;
+    }
+    @keyframes scanSweep {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(320%); }
+    }
+    .scan-shimmer {
+      position: absolute;
+      inset: 0;
+      width: 35%;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+      animation: scanSweep 1.2s ease-in-out infinite;
+    }
+
+    /* Bottom Cleanup Bar */
+    .cleanup-dock {
+      height: 58px;
+      padding: 0 22px;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-shrink: 0;
+      position: relative;
+      z-index: 20;
+    }
+    .dock-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .dock-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .dock-summary { font-size: 13.5px; font-weight: 650; }
+    .dock-link {
+      font-size: 12px;
+      color: var(--secondary);
+      padding: 4px 8px;
+      border-radius: 6px;
+    }
+    .dock-link:hover { background: var(--hover); color: var(--text); }
+
+    .btn-danger {
+      background: var(--danger);
+      color: var(--on-accent);
+      border-color: transparent;
+      font-weight: 600;
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--danger) 88%, #ffffff 12%);
+    }
+
+    /* Unified Split Action Button */
+    .split-btn-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: stretch;
+      height: 34px;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .split-main {
+      padding: 0 13px;
+      font-size: 12.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--accent);
+      color: var(--on-accent);
+      transition: filter 0.12s ease;
+    }
+    .split-chevron {
+      width: 28px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--accent);
+      color: var(--on-accent);
+      border-left: 1px solid rgba(0, 0, 0, 0.16);
+      transition: filter 0.12s ease;
+    }
+    .split-btn-wrap.danger .split-main,
+    .split-btn-wrap.danger .split-chevron {
+      background: var(--danger);
+    }
+    .split-main:hover, .split-chevron:hover {
+      filter: brightness(1.07);
+    }
+
+    .mode-menu {
+      position: absolute;
+      bottom: 64px;
+      right: 22px;
+      width: 214px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 5px;
+      box-shadow: var(--shadow-lg);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      z-index: 40;
+    }
+    .mode-option {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      transition: background 0.1s ease;
+    }
+    .mode-option:hover { background: var(--hover); }
+    .mode-option-title { font-size: 12.5px; font-weight: 600; }
+    .mode-option-sub { font-size: 11px; color: var(--muted); margin-top: 1px; }
+
+    .queue-popover {
+      position: absolute;
+      bottom: 66px;
+      left: 22px;
+      width: 420px;
+      max-height: 280px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow-lg);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      z-index: 35;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: var(--backdrop);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-card {
+      width: 100%;
+      max-width: 410px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 15px;
+      padding: 20px;
+      box-shadow: var(--shadow-lg);
+    }
+
+    .toast-pill {
+      position: fixed;
+      top: 58px;
+      right: 22px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 13px;
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: var(--shadow-lg);
+      z-index: 60;
+    }
+    .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--safe); }
+  </style>
+</head>
+<body>
+  <div id="app" class="app-shell" data-preset="mocha"></div>
+
+  <script>
+    const ICONS = {
+      sparkles: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>`,
+      fileBox: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13h4"/><path d="M10 17h4"/></svg>`,
+      code: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
+      folder: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`,
+      hardDrive: `<svg width="14.5" height="14.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" y1="16" x2="6.01" y2="16"/><line x1="10" y1="16" x2="10.01" y2="16"/></svg>`,
+      folderPlus: `<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`,
+      refresh: `<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>`,
+      trash: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`,
+      lock: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
+      external: `<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>`,
+      chevronRight: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`,
+      chevronDown: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
+      check: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
+      minus: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 12h14"/></svg>`,
+      search: `<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`,
+      x: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+      alert: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`,
+      layers: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></svg>`
+    };
+
+    const GB = 1024 ** 3;
+    const MB = 1024 ** 2;
+
+    function fmtSize(bytes) {
+      if (bytes >= 1024 ** 4) return (bytes / 1024 ** 4).toFixed(2) + ' TB';
+      if (bytes >= GB) {
+        const v = bytes / GB;
+        return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' GB';
+      }
+      if (bytes >= MB) return (bytes / MB).toFixed(0) + ' MB';
+      return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function createMockData() {
+      return [
+        {
+          id: 'C',
+          root: 'C:\\',
+          label: '系统盘',
+          total: 512 * GB,
+          used: 467.8 * GB,
+          scanned: true,
+          fileCount: 642190,
+          systemReservedBytes: 54.4 * GB,
+          systemReserved: [
+            { name: 'pagefile.sys / hiberfil.sys', desc: '虚拟内存与休眠镜像', size: 28.8 * GB },
+            { name: 'C:\\Windows\\WinSxS', desc: '系统组件库', size: 14.2 * GB },
+            { name: 'System Volume Information', desc: '系统还原点', size: 11.4 * GB }
+          ],
+          cleanGroups: [
+            {
+              id: 'c-temp', tier: 'safe', title: '临时文件',
+              desc: 'AppData\\Local\\Temp、Windows\\Temp',
+              expanded: false,
+              items: [
+                { id: 'c-t1', name: '用户临时目录', path: 'C:\\Users\\admin\\AppData\\Local\\Temp', size: 3.62 * GB, age: '今天' },
+                { id: 'c-t2', name: '系统临时目录', path: 'C:\\Windows\\Temp', size: 1.20 * GB, age: '3 天前' }
+              ]
+            },
+            {
+              id: 'c-wu', tier: 'safe', title: '系统更新残留',
+              desc: '已安装补丁的下载包',
+              expanded: false,
+              items: [
+                { id: 'c-wu1', name: 'SoftwareDistribution\\Download', path: 'C:\\Windows\\SoftwareDistribution\\Download', size: 6.40 * GB, age: '14 天前' }
+              ]
+            },
+            {
+              id: 'c-cache', tier: 'safe', title: '浏览器与图形缓存',
+              desc: 'Edge、NVIDIA DXCache、VS Code 缓存',
+              expanded: false,
+              items: [
+                { id: 'c-ca1', name: 'Edge 网页缓存', path: 'C:\\Users\\admin\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Cache', size: 4.18 * GB, age: '今天' },
+                { id: 'c-ca2', name: 'NVIDIA 着色器缓存', path: 'C:\\Users\\admin\\AppData\\Local\\NVIDIA\\DXCache', size: 2.95 * GB, age: '昨天' },
+                { id: 'c-ca3', name: 'VS Code 缓存', path: 'C:\\Users\\admin\\AppData\\Roaming\\Code\\CachedData', size: 1.46 * GB, age: '2 天前' }
+              ]
+            },
+            {
+              id: 'c-pkg', tier: 'safe', title: '包管理器缓存',
+              desc: 'Cargo、pip、npm 离线安装包副本',
+              expanded: false,
+              items: [
+                { id: 'c-pk1', name: 'Cargo Registry 缓存', path: 'C:\\Users\\admin\\.cargo\\registry\\cache', size: 2.12 * GB, age: '5 天前' },
+                { id: 'c-pk2', name: 'pip 下载缓存', path: 'C:\\Users\\admin\\AppData\\Local\\pip\\Cache', size: 1.85 * GB, age: '19 天前' },
+                { id: 'c-pk3', name: 'npm 下载缓存', path: 'C:\\Users\\admin\\AppData\\Local\\npm-cache', size: 1.54 * GB, age: '11 天前' }
+              ]
+            },
+            {
+              id: 'c-dl', tier: 'review', title: '下载目录中的旧安装包',
+              desc: '超过 60 天未打开的镜像与安装程序',
+              expanded: true,
+              items: [
+                { id: 'c-dl1', name: 'Win11_24H2_Chinese_Simplified_x64.iso', path: 'C:\\Users\\admin\\Downloads\\Win11_24H2_Chinese_Simplified_x64.iso', size: 5.42 * GB, age: '118 天前' },
+                { id: 'c-dl2', name: 'cuda_12.6.0_windows_network.exe', path: 'C:\\Users\\admin\\Downloads\\cuda_12.6.0_windows_network.exe', size: 3.12 * GB, age: '94 天前' },
+                { id: 'c-dl3', name: 'AndroidStudio-2024.2-windows.exe', path: 'C:\\Users\\admin\\Downloads\\AndroidStudio-2024.2-windows.exe', size: 1.30 * GB, age: '76 天前' }
+              ]
+            },
+            {
+              id: 'c-dmp', tier: 'review', title: '崩溃转储与旧日志',
+              desc: 'MEMORY.DMP 与 CrashDumps',
+              expanded: false,
+              items: [
+                { id: 'c-dm1', name: 'MEMORY.DMP', path: 'C:\\Windows\\MEMORY.DMP', size: 2.48 * GB, age: '42 天前' },
+                { id: 'c-dm2', name: 'CrashDumps (18 项)', path: 'C:\\Users\\admin\\AppData\\Local\\CrashDumps', size: 0.88 * GB, age: '21 天前' }
+              ]
+            }
+          ],
+          largeFiles: [
+            { id: 'lf1', name: 'ext4.vhdx', path: 'C:\\Users\\admin\\AppData\\Local\\Docker\\wsl\\disk\\ext4.vhdx', cat: 'image', size: 42.6 * GB, age: '今天', note: 'Docker' },
+            { id: 'lf2', name: 'Ubuntu-24.04-ext4.vhdx', path: 'C:\\Users\\admin\\AppData\\Local\\Packages\\CanonicalGroupLimited\\LocalState\\ext4.vhdx', cat: 'image', size: 18.4 * GB, age: '3 天前', note: 'WSL' },
+            { id: 'lf3', name: 'OBS_ScreenCapture_2026_08.mkv', path: 'C:\\Users\\admin\\Videos\\OBS_ScreenCapture_2026_08.mkv', cat: 'video', size: 9.82 * GB, age: '107 天前' },
+            { id: 'lf4', name: 'Win11_24H2_Chinese_Simplified_x64.iso', path: 'C:\\Users\\admin\\Downloads\\Win11_24H2_Chinese_Simplified_x64.iso', cat: 'image', size: 5.42 * GB, age: '118 天前' },
+            { id: 'lf5', name: 'qwen2.5-coder-7b-q4_k_m.gguf', path: 'C:\\Users\\admin\\.ollama\\models\\blobs\\sha256-9a81f2', cat: 'other', size: 4.68 * GB, age: '51 天前' },
+            { id: 'lf6', name: 'launch-keynote-4k-export.mp4', path: 'C:\\Users\\admin\\Videos\\Exports\\launch-keynote-4k-export.mp4', cat: 'video', size: 4.15 * GB, age: '65 天前' },
+            { id: 'lf7', name: 'cuda_12.6.0_windows_network.exe', path: 'C:\\Users\\admin\\Downloads\\cuda_12.6.0_windows_network.exe', cat: 'archive', size: 3.12 * GB, age: '94 天前' },
+            { id: 'lf8', name: 'MEMORY.DMP', path: 'C:\\Windows\\MEMORY.DMP', cat: 'other', size: 2.48 * GB, age: '42 天前' },
+            { id: 'lf9', name: 'old-design-archive-2025.7z', path: 'C:\\Users\\admin\\Desktop\\old-design-archive-2025.7z', cat: 'archive', size: 2.14 * GB, age: '210 天前' }
+          ],
+          devItems: [
+            { id: 'dv1', kind: 'target', project: 'rust-media-engine', path: 'C:\\Dev\\rust-media-engine\\target', tag: 'Rust', size: 11.4 * GB, days: 89 },
+            { id: 'dv2', kind: 'cache', project: 'Gradle 构建缓存', path: 'C:\\Users\\admin\\.gradle\\caches', tag: 'Gradle', size: 6.72 * GB, days: 34 },
+            { id: 'dv3', kind: 'cache', project: 'Conda 包缓存', path: 'C:\\Users\\admin\\miniconda3\\pkgs', tag: 'Python', size: 5.15 * GB, days: 47 },
+            { id: 'dv4', kind: 'target', project: 'wasm-shader-lab', path: 'C:\\Dev\\wasm-shader-lab\\target', tag: 'Rust', size: 4.86 * GB, days: 121 },
+            { id: 'dv5', kind: 'node_modules', project: 'admin-portal-v2', path: 'C:\\Dev\\admin-portal-v2\\node_modules', tag: 'Node', size: 3.28 * GB, days: 142 },
+            { id: 'dv6', kind: 'venv', project: 'vision-eval-scripts', path: 'C:\\Dev\\vision-eval-scripts\\.venv', tag: 'Python', size: 2.65 * GB, days: 68 },
+            { id: 'dv7', kind: 'node_modules', project: 'docs-site-legacy', path: 'C:\\Dev\\docs-site-legacy\\node_modules', tag: 'Node', size: 1.94 * GB, days: 185 }
+          ],
+          tree: {
+            id: 'c-root', name: 'C:\\', path: 'C:\\', size: 467.8 * GB, protected: true, color: '#89b4fa',
+            children: [
+              {
+                id: 'c-users', name: 'Users', path: 'C:\\Users', size: 214.6 * GB, color: '#cba6f7',
+                children: [
+                  {
+                    id: 'c-appdata', name: 'AppData', path: 'C:\\Users\\admin\\AppData', size: 118.4 * GB, color: '#cba6f7',
+                    children: [
+                      { id: 'c-docker', name: 'Docker', path: 'C:\\Users\\admin\\AppData\\Local\\Docker', size: 48.2 * GB, color: '#f38ba8' },
+                      { id: 'c-packages', name: 'Packages', path: 'C:\\Users\\admin\\AppData\\Local\\Packages', size: 26.8 * GB, color: '#cba6f7' },
+                      { id: 'c-edge', name: 'Microsoft\\Edge', path: 'C:\\Users\\admin\\AppData\\Local\\Microsoft\\Edge', size: 18.9 * GB, color: '#94e2d5' },
+                      { id: 'c-roam', name: 'Roaming', path: 'C:\\Users\\admin\\AppData\\Roaming', size: 14.5 * GB, protected: true, color: '#89b4fa' },
+                      { id: 'c-tmp', name: 'Local\\Temp', path: 'C:\\Users\\admin\\AppData\\Local\\Temp', size: 10.0 * GB, color: '#f9e2af' }
+                    ]
+                  },
+                  { id: 'c-videos', name: 'Videos', path: 'C:\\Users\\admin\\Videos', size: 34.9 * GB, color: '#f5c2e7' },
+                  { id: 'c-dl-dir', name: 'Downloads', path: 'C:\\Users\\admin\\Downloads', size: 24.8 * GB, color: '#f9e2af' },
+                  { id: 'c-dot', name: '.ollama / .gradle / .cargo', path: 'C:\\Users\\admin\\.ollama', size: 21.6 * GB, color: '#94e2d5' },
+                  { id: 'c-desk', name: 'Desktop', path: 'C:\\Users\\admin\\Desktop', size: 14.9 * GB, color: '#89b4fa' }
+                ]
+              },
+              {
+                id: 'c-prog', name: 'Program Files', path: 'C:\\Program Files', size: 88.5 * GB, protected: true, color: '#89b4fa',
+                children: [
+                  { id: 'c-vs', name: 'Microsoft Visual Studio', path: 'C:\\Program Files\\Microsoft Visual Studio', size: 34.2 * GB, protected: true, color: '#89b4fa' },
+                  { id: 'c-adobe', name: 'Adobe', path: 'C:\\Program Files\\Adobe', size: 22.8 * GB, protected: true, color: '#f5c2e7' },
+                  { id: 'c-nv', name: 'NVIDIA GPU Toolkit', path: 'C:\\Program Files\\NVIDIA GPU Computing Toolkit', size: 16.4 * GB, protected: true, color: '#94e2d5' },
+                  { id: 'c-po', name: '其他软件', path: 'C:\\Program Files', size: 15.1 * GB, protected: true, color: '#7f849c' }
+                ]
+              },
+              {
+                id: 'c-win', name: 'Windows', path: 'C:\\Windows', size: 64.2 * GB, protected: true, color: '#74c7ec',
+                children: [
+                  { id: 'c-s32', name: 'System32', path: 'C:\\Windows\\System32', size: 19.6 * GB, protected: true, color: '#74c7ec' },
+                  { id: 'c-inst', name: 'Installer', path: 'C:\\Windows\\Installer', size: 15.8 * GB, protected: true, color: '#89b4fa' },
+                  { id: 'c-sxs', name: 'WinSxS', path: 'C:\\Windows\\WinSxS', size: 14.2 * GB, protected: true, color: '#94e2d5' },
+                  { id: 'c-wu-dir', name: 'SoftwareDistribution', path: 'C:\\Windows\\SoftwareDistribution\\Download', size: 6.4 * GB, protected: false, color: '#a6e3a1' },
+                  { id: 'c-wo', name: '其他', path: 'C:\\Windows', size: 8.2 * GB, protected: true, color: '#7f849c' }
+                ]
+              },
+              {
+                id: 'c-dev', name: 'Dev', path: 'C:\\Dev', size: 52.4 * GB, color: '#fab387',
+                children: [
+                  { id: 'c-d1', name: 'rust-media-engine\\target', path: 'C:\\Dev\\rust-media-engine\\target', size: 11.4 * GB, color: '#fab387' },
+                  { id: 'c-d2', name: 'wasm-shader-lab\\target', path: 'C:\\Dev\\wasm-shader-lab\\target', size: 4.86 * GB, color: '#fab387' },
+                  { id: 'c-d3', name: 'admin-portal-v2\\node_modules', path: 'C:\\Dev\\admin-portal-v2\\node_modules', size: 3.28 * GB, color: '#f9e2af' },
+                  { id: 'c-d4', name: '其他项目文件', path: 'C:\\Dev', size: 32.86 * GB, color: '#94e2d5' }
+                ]
+              },
+              { id: 'c-res', name: '系统保留空间', path: 'C:\\pagefile.sys', size: 48.1 * GB, protected: true, color: '#6c7086' }
+            ]
+          }
+        },
+        {
+          id: 'D',
+          root: 'D:\\',
+          label: '数据盘',
+          total: 1024 * GB,
+          used: 542.0 * GB,
+          scanned: false,
+          fileCount: 0,
+          systemReservedBytes: 4.2 * GB,
+          systemReserved: [],
+          cleanGroups: [
+            {
+              id: 'd-steam', tier: 'safe', title: '游戏更新与着色器缓存',
+              desc: 'Steam downloading、shadercache',
+              expanded: true,
+              items: [
+                { id: 'd-s1', name: 'steamapps\\downloading', path: 'D:\\SteamLibrary\\steamapps\\downloading', size: 8.40 * GB, age: '22 天前' },
+                { id: 'd-s2', name: 'steamapps\\shadercache', path: 'D:\\SteamLibrary\\steamapps\\shadercache', size: 4.12 * GB, age: '4 天前' }
+              ]
+            },
+            {
+              id: 'd-cap', tier: 'review', title: '陈旧录屏原片',
+              desc: '超过 120 天未打开的录屏文件',
+              expanded: true,
+              items: [
+                { id: 'd-v1', name: 'Cyberpunk_Benchmark_Raw_01.mkv', path: 'D:\\Captures\\Cyberpunk_Benchmark_Raw_01.mkv', size: 16.8 * GB, age: '134 天前' },
+                { id: 'd-v2', name: 'Cyberpunk_Benchmark_Raw_02.mkv', path: 'D:\\Captures\\Cyberpunk_Benchmark_Raw_02.mkv', size: 14.2 * GB, age: '134 天前' }
+              ]
+            }
+          ],
+          largeFiles: [
+            { id: 'dl1', name: 'Steam_Archive_2025.zip', path: 'D:\\Backups\\Steam_Archive_2025.zip', cat: 'archive', size: 22.4 * GB, age: '240 天前' },
+            { id: 'dl2', name: 'Cyberpunk_Benchmark_Raw_01.mkv', path: 'D:\\Captures\\Cyberpunk_Benchmark_Raw_01.mkv', cat: 'video', size: 16.8 * GB, age: '134 天前' },
+            { id: 'dl3', name: 'Cyberpunk_Benchmark_Raw_02.mkv', path: 'D:\\Captures\\Cyberpunk_Benchmark_Raw_02.mkv', cat: 'video', size: 14.2 * GB, age: '134 天前' }
+          ],
+          devItems: [
+            { id: 'dd1', kind: 'target', project: 'quailcrate-sandbox', path: 'D:\\Projects\\quailcrate-sandbox\\target', tag: 'Rust', size: 9.2 * GB, days: 74 },
+            { id: 'dd2', kind: 'node_modules', project: 'webgl-visualizer', path: 'D:\\Projects\\webgl-visualizer\\node_modules', tag: 'Node', size: 2.3 * GB, days: 112 }
+          ],
+          tree: {
+            id: 'd-root', name: 'D:\\', path: 'D:\\', size: 542.0 * GB, protected: true, color: '#cba6f7',
+            children: [
+              { id: 'd-st', name: 'SteamLibrary', path: 'D:\\SteamLibrary', size: 298.0 * GB, color: '#cba6f7' },
+              { id: 'd-pr', name: 'Projects', path: 'D:\\Projects', size: 124.0 * GB, color: '#94e2d5' },
+              { id: 'd-cp', name: 'Captures', path: 'D:\\Captures', size: 78.0 * GB, color: '#f5c2e7' },
+              { id: 'd-bk', name: 'Backups', path: 'D:\\Backups', size: 42.0 * GB, color: '#f9e2af' }
+            ]
+          }
+        },
+        {
+          id: 'E',
+          root: 'E:\\',
+          label: '备份盘',
+          total: 2048 * GB,
+          used: 1454.0 * GB,
+          scanned: false,
+          fileCount: 0,
+          systemReservedBytes: 1.5 * GB,
+          systemReserved: [],
+          cleanGroups: [
+            {
+              id: 'e-old', tier: 'review', title: '早期备份镜像',
+              desc: '超过 1 年未访问',
+              expanded: true,
+              items: [
+                { id: 'e-i1', name: 'Workstation_FullImage_2024.mrimg', path: 'E:\\Backups\\Workstation_FullImage_2024.mrimg', size: 84.5 * GB, age: '412 天前' }
+              ]
+            }
+          ],
+          largeFiles: [
+            { id: 'el1', name: 'Workstation_FullImage_2024.mrimg', path: 'E:\\Backups\\Workstation_FullImage_2024.mrimg', cat: 'image', size: 84.5 * GB, age: '412 天前' }
+          ],
+          devItems: [],
+          tree: {
+            id: 'e-root', name: 'E:\\', path: 'E:\\', size: 1454.0 * GB, protected: true, color: '#89b4fa',
+            children: [
+              { id: 'e-m', name: 'Media', path: 'E:\\Media', size: 890.0 * GB, color: '#f5c2e7' },
+              { id: 'e-b', name: 'Backups', path: 'E:\\Backups', size: 564.0 * GB, color: '#89b4fa' }
+            ]
+          }
+        }
+      ];
+    }
+
+    const store = {
+      drives: createMockData(),
+      preset: document.documentElement.classList.contains('light') ? 'light' : 'mocha',
+      activeDriveId: 'C',
+      activeView: 'smart',       // 'smart' | 'large' | 'dev' | 'explore'
+      exploreMode: 'sunburst',   // 'sunburst' | 'treemap'
+      explorePathIds: ['c-root'],
+      scanning: false,
+      scanProgress: 0,
+      scanLiveFiles: 0,
+      scanLiveBytes: 0,
+      largeCat: 'all',
+      largeMinMb: 100,
+      largeQuery: '',
+      devFilter: 'all',
+      showSystemInfo: false,
+      selectedMap: new Map(),
+      showConfirmModal: false,
+      confirmMode: 'trash',      // 'trash' | 'permanent'
+      showModeMenu: false,
+      showQueuePopover: false,
+      toast: null
+    };
+
+    function getDrive() {
+      return store.drives.find(d => d.id === store.activeDriveId) || store.drives[0];
+    }
+
+    function getCleanSummary(drive) {
+      let safe = 0, review = 0;
+      for (const g of drive.cleanGroups) {
+        for (const it of g.items) {
+          if (g.tier === 'safe') safe += it.size;
+          else review += it.size;
+        }
+      }
+      const dev = drive.devItems.reduce((s, d) => s + d.size, 0);
+      return { safe, review, dev, total: safe + review };
+    }
+
+    function findTreeNode(root, id) {
+      if (!root) return null;
+      if (root.id === id) return root;
+      for (const c of root.children || []) {
+        const hit = findTreeNode(c, id);
+        if (hit) return hit;
+      }
+      return null;
+    }
+
+    function findTrail(root, targetId, acc = []) {
+      if (!root) return null;
+      const next = [...acc, root];
+      if (root.id === targetId) return next;
+      for (const c of root.children || []) {
+        const hit = findTrail(c, targetId, next);
+        if (hit) return hit;
+      }
+      return null;
+    }
+
+    let toastTimer = null;
+    function showToast(text) {
+      store.toast = text;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        store.toast = null;
+        render();
+      }, 2800);
+    }
+
+    function renderPanoramaCard(drive, ctaHtml) {
+      const sum = getCleanSummary(drive);
+      const free = Math.max(0, drive.total - drive.used);
+      const sysBytes = drive.systemReservedBytes || 0;
+      const cleanableBytes = sum.safe + sum.review + sum.dev;
+      const normalDataBytes = Math.max(0, drive.used - sysBytes - cleanableBytes);
+
+      const pData = (normalDataBytes / drive.total) * 100;
+      const pSafe = (sum.safe / drive.total) * 100;
+      const pReview = ((sum.review + sum.dev) / drive.total) * 100;
+      const pSys = (sysBytes / drive.total) * 100;
+      const pFree = (free / drive.total) * 100;
+
+      return `
+        <div class="panorama-card">
+          <div class="panorama-top">
+            <div>
+              <span class="panorama-metric mono">可清理 ${fmtSize(cleanableBytes)}</span>
+              <span class="panorama-sub">含 ${fmtSize(sum.safe)} 推荐清理缓存</span>
+            </div>
+            <div>${ctaHtml}</div>
+          </div>
+
+          <div class="segmented-bar">
+            <div class="seg-piece" style="width:${pData.toFixed(2)}%;background:var(--accent);"></div>
+            ${sum.safe > 0 ? `<div class="seg-piece" style="width:${Math.max(1.5, pSafe).toFixed(2)}%;background:var(--safe);"></div>` : ''}
+            ${(sum.review + sum.dev) > 0 ? `<div class="seg-piece" style="width:${Math.max(1.5, pReview).toFixed(2)}%;background:var(--review);"></div>` : ''}
+            ${sysBytes > 0 ? `<div class="seg-piece" style="width:${pSys.toFixed(2)}%;background:var(--muted);opacity:0.55;"></div>` : ''}
+            <div class="seg-piece" style="width:${pFree.toFixed(2)}%;background:transparent;"></div>
+          </div>
+
+          <div class="seg-legend">
+            <span class="legend-item"><i class="legend-dot" style="background:var(--accent);"></i>常规文件 <strong class="mono">${fmtSize(normalDataBytes)}</strong></span>
+            <span class="legend-item"><i class="legend-dot" style="background:var(--safe);"></i>推荐清理 <strong class="mono" style="color:var(--safe);">${fmtSize(sum.safe)}</strong></span>
+            <span class="legend-item"><i class="legend-dot" style="background:var(--review);"></i>待确认 <strong class="mono" style="color:var(--review);">${fmtSize(sum.review + sum.dev)}</strong></span>
+            ${sysBytes > 0 ? `<span class="legend-item"><i class="legend-dot" style="background:var(--muted);opacity:0.65;"></i>系统 <strong class="mono">${fmtSize(sysBytes)}</strong></span>` : ''}
+            <span class="legend-item" style="margin-left:auto;">可用 <strong class="mono" style="color:var(--text);">${fmtSize(free)}</strong></span>
+          </div>
+        </div>
+      `;
+    }
+
+    function polar(cx, cy, r, deg) {
+      const rad = (deg - 90) * Math.PI / 180;
+      return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+    }
+
+    function arcPath(cx, cy, rIn, rOut, a0, a1) {
+      const pad = (a1 - a0) > 2.5 ? 0.65 : 0;
+      const s = a0 + pad, e = a1 - pad;
+      if (e <= s) return '';
+      const large = (e - s) > 180 ? 1 : 0;
+      const p1 = polar(cx, cy, rOut, s);
+      const p2 = polar(cx, cy, rOut, e);
+      const p3 = polar(cx, cy, rIn, e);
+      const p4 = polar(cx, cy, rIn, s);
+      return `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} A ${rOut} ${rOut} 0 ${large} 1 ${p2.x.toFixed(2)} ${p2.y.toFixed(2)} L ${p3.x.toFixed(2)} ${p3.y.toFixed(2)} A ${rIn} ${rIn} 0 ${large} 0 ${p4.x.toFixed(2)} ${p4.y.toFixed(2)} Z`;
+    }
+
+    function renderSunburst(activeNode) {
+      const cx = 142, cy = 142;
+      const rings = [{ rIn: 58, rOut: 98 }, { rIn: 102, rOut: 132 }];
+      const paths = [];
+      const rootTotal = activeNode.size || 1;
+
+      function walk(node, depth, startDeg, spanDeg) {
+        if (depth >= rings.length || !node.children || !node.children.length) return;
+        const { rIn, rOut } = rings[depth];
+        const sum = node.children.reduce((s, c) => s + c.size, 0) || 1;
+        let cur = startDeg;
+        for (const c of node.children) {
+          const deg = (c.size / sum) * spanDeg;
+          if (deg >= 1.8) {
+            const d = arcPath(cx, cy, rIn, rOut, cur, cur + deg);
+            const pct = ((c.size / rootTotal) * 100).toFixed(1);
+            paths.push(`
+              <path class="sunburst-arc"
+                data-arc-id="${c.id}"
+                data-arc-name="${escapeHtml(c.name)}"
+                data-arc-size="${fmtSize(c.size)}"
+                data-arc-pct="${pct}%"
+                d="${d}"
+                fill="${c.color || '#89b4fa'}"
+                opacity="${depth === 0 ? '0.92' : '0.70'}"
+              />
+            `);
+            walk(c, depth + 1, cur, deg);
+          }
+          cur += deg;
+        }
+      }
+      walk(activeNode, 0, 0, 360);
+
+      const canUp = store.explorePathIds.length > 1;
+      return `
+        <div class="sunburst-box">
+          <svg viewBox="0 0 284 284" width="284" height="284">
+            <circle cx="142" cy="142" r="134" fill="none" stroke="var(--hairline)" stroke-width="1" />
+            ${paths.join('')}
+            <circle cx="142" cy="142" r="52" fill="var(--bg)" stroke="var(--border)" stroke-width="1"
+              style="cursor:${canUp ? 'pointer' : 'default'};" data-sun-up="1" />
+          </svg>
+          <div class="sunburst-center">
+            <div id="sb-label" style="font-size:11.5px;color:var(--secondary);max-width:96px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              ${escapeHtml(activeNode.name)}
+            </div>
+            <div id="sb-size" class="mono" style="font-size:16px;font-weight:700;margin-top:2px;">
+              ${fmtSize(activeNode.size)}
+            </div>
+            <div id="sb-hint" style="font-size:10.5px;color:var(--muted);margin-top:2px;">
+              ${canUp ? '返回上级' : ''}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTreemap(activeNode) {
+      const items = (activeNode.children || []).filter(c => c.size > 0).sort((a, b) => b.size - a.size);
+      const total = items.reduce((s, c) => s + c.size, 0) || 1;
+      let x = 0, y = 0, w = 100, h = 100, rem = total;
+      const tiles = items.map((c, i) => {
+        const frac = c.size / rem;
+        const horiz = w >= h;
+        let tx = x, ty = y, tw = w, th = h;
+        if (i < items.length - 1) {
+          if (horiz) { tw = w * frac; x += tw; w -= tw; }
+          else { th = h * frac; y += th; h -= th; }
+        }
+        rem -= c.size;
+        const pct = ((c.size / total) * 100).toFixed(0);
+        const roomy = tw > 18 && th > 18;
+        return `
+          <div class="tm-tile" data-drill-node="${c.id}"
+            style="left:calc(${tx}% + 3px);top:calc(${ty}% + 3px);width:calc(${tw}% - 6px);height:calc(${th}% - 6px);background:color-mix(in srgb, ${c.color || '#89b4fa'} 22%, var(--surface-elevated));border:1px solid color-mix(in srgb, ${c.color || '#89b4fa'} 42%, transparent);">
+            ${roomy ? `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                <span style="font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(c.name)}</span>
+                ${c.protected ? `<span style="color:var(--muted);display:flex;">${ICONS.lock}</span>` : ''}
+              </div>
+              <div class="mono" style="font-size:11.5px;font-weight:700;color:${c.color || 'var(--accent)'};">
+                ${fmtSize(c.size)} <span style="font-weight:400;font-size:10.5px;color:var(--secondary);">${pct}%</span>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+      return `<div class="treemap-box">${tiles}</div>`;
+    }
+
+    function renderUnscanned(drive) {
+      const free = Math.max(0, drive.total - drive.used);
+      const pct = Math.round((drive.used / drive.total) * 100);
+      return `
+        <div class="empty-card">
+          <div class="brand-badge" style="width:42px;height:42px;border-radius:11px;margin:0 auto 14px;">
+            ${ICONS.hardDrive}
+          </div>
+          <div style="font-size:16px;font-weight:700;">${drive.label} (${drive.id}:)</div>
+          <div class="mono" style="font-size:12px;color:var(--secondary);margin-top:4px;">
+            已用 ${fmtSize(drive.used)} / ${fmtSize(drive.total)} · 可用 ${fmtSize(free)}
+          </div>
+          <div class="scan-bar-wrap" style="margin:16px 0 20px;">
+            <div style="height:100%;width:${pct}%;background:var(--accent);border-radius:999px;"></div>
+          </div>
+          <button class="btn btn-primary btn-lg" data-action="start-scan">
+            <span>扫描 ${drive.id}: 盘</span>
+          </button>
+        </div>
+      `;
+    }
+
+    function renderScanning(drive) {
+      return `
+        <div class="empty-card">
+          <div style="font-size:15px;font-weight:700;">正在扫描 ${drive.label} (${drive.id}:)…</div>
+          <div class="mono" style="font-size:12px;color:var(--secondary);margin-top:6px;">
+            ${store.scanLiveFiles.toLocaleString()} 个文件 · ${fmtSize(store.scanLiveBytes)}
+          </div>
+          <div class="scan-bar-wrap">
+            <div style="height:100%;width:${store.scanProgress}%;background:var(--accent);border-radius:999px;"></div>
+            <div class="scan-shimmer"></div>
+          </div>
+          <button class="btn" style="margin-top:6px;" data-action="cancel-scan">取消</button>
+        </div>
+      `;
+    }
+
+    function renderSmartView(drive) {
+      const sum = getCleanSummary(drive);
+      const safeGroups = drive.cleanGroups.filter(g => g.tier === 'safe');
+      const reviewGroups = drive.cleanGroups.filter(g => g.tier === 'review');
+
+      const cta = sum.safe > 0
+        ? `<button class="btn btn-primary btn-lg" data-action="select-all-safe">${ICONS.check}<span>勾选推荐项</span></button>`
+        : `<span style="font-size:12px;color:var(--safe);font-weight:600;">已清理干净</span>`;
+
+      const renderGroup = (g) => {
+        const gTotal = g.items.reduce((s, it) => s + it.size, 0);
+        const selCnt = g.items.filter(it => store.selectedMap.has(it.path)).length;
+        const all = selCnt === g.items.length && g.items.length > 0;
+        const part = selCnt > 0 && !all;
+
+        return `
+          <div class="group-card">
+            <div class="group-header" data-toggle-group="${g.id}">
+              <button class="checkbox ${all ? 'checked' : part ? 'partial' : ''}" data-check-group="${g.id}">
+                ${all ? ICONS.check : part ? ICONS.minus : ''}
+              </button>
+              <div class="group-icon-box ${g.tier}">
+                ${g.tier === 'safe' ? ICONS.sparkles : ICONS.layers}
+              </div>
+              <div class="group-info">
+                <div class="group-title">${escapeHtml(g.title)}</div>
+                <div class="group-desc">${escapeHtml(g.desc)}</div>
+              </div>
+              <div class="group-size mono">${fmtSize(gTotal)}</div>
+              <span style="color:var(--muted);display:flex;">${g.expanded ? ICONS.chevronDown : ICONS.chevronRight}</span>
+            </div>
+            ${g.expanded ? `
+              <div class="group-items">
+                ${g.items.map(it => {
+                  const checked = store.selectedMap.has(it.path);
+                  return `
+                    <div class="item-row">
+                      <button class="checkbox ${checked ? 'checked' : ''}" data-check-item="${escapeHtml(it.path)}" data-src="clean" data-gid="${g.id}">
+                        ${checked ? ICONS.check : ''}
+                      </button>
+                      <div class="item-main">
+                        <div class="item-name">${escapeHtml(it.name)}</div>
+                        <div class="item-path mono">${escapeHtml(it.path)}</div>
+                      </div>
+                      <span class="meta-tag">${it.age}</span>
+                      <div class="item-size-col mono">${fmtSize(it.size)}</div>
+                      <div class="row-hover-tools">
+                        <button class="btn-icon" title="打开所在位置" data-reveal="${escapeHtml(it.path)}">${ICONS.external}</button>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      };
+
+      return `
+        <div class="container">
+          ${renderPanoramaCard(drive, cta)}
+
+          ${safeGroups.length ? `
+            <div class="section-block">
+              <div class="section-head">
+                <span>推荐清理</span>
+                <span class="mono">${fmtSize(sum.safe)}</span>
+              </div>
+              ${safeGroups.map(renderGroup).join('')}
+            </div>
+          ` : ''}
+
+          ${reviewGroups.length ? `
+            <div class="section-block">
+              <div class="section-head">
+                <span>需确认</span>
+                <span class="mono">${fmtSize(sum.review)}</span>
+              </div>
+              ${reviewGroups.map(renderGroup).join('')}
+            </div>
+          ` : ''}
+
+          ${drive.systemReserved.length ? `
+            <div class="protected-card">
+              <button class="protected-toggle" data-action="toggle-sys">
+                <span style="display:inline-flex;align-items:center;gap:7px;">
+                  ${ICONS.lock}
+                  <span>系统保留空间</span>
+                </span>
+                <span style="display:inline-flex;align-items:center;gap:8px;">
+                  <strong class="mono" style="color:var(--secondary);">${fmtSize(drive.systemReservedBytes)}</strong>
+                  ${store.showSystemInfo ? ICONS.chevronDown : ICONS.chevronRight}
+                </span>
+              </button>
+              ${store.showSystemInfo ? `
+                <div class="protected-list">
+                  ${drive.systemReserved.map(r => `
+                    <div class="protected-row">
+                      <div>
+                        <span class="mono" style="color:var(--text);">${escapeHtml(r.name)}</span>
+                        <span style="color:var(--muted);margin-left:8px;">${escapeHtml(r.desc)}</span>
+                      </div>
+                      <span class="mono" style="color:var(--secondary);">${fmtSize(r.size)}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function renderLargeView(drive) {
+      const cats = [
+        { id: 'all', label: '全部' },
+        { id: 'image', label: '镜像' },
+        { id: 'video', label: '视频' },
+        { id: 'archive', label: '安装包 / 压缩包' },
+        { id: 'other', label: '其他' }
+      ];
+      const q = store.largeQuery.trim().toLowerCase();
+      const list = drive.largeFiles.filter(f => {
+        if (store.largeCat !== 'all' && f.cat !== store.largeCat) return false;
+        if (f.size < store.largeMinMb * MB) return false;
+        if (q && !f.name.toLowerCase().includes(q) && !f.path.toLowerCase().includes(q)) return false;
+        return true;
+      }).sort((a, b) => b.size - a.size);
+
+      const max = list[0]?.size || 1;
+      const colors = { image: '#f38ba8', video: '#f5c2e7', archive: '#89b4fa', other: '#94e2d5' };
+
+      return `
+        <div class="container">
+          <div class="filter-bar">
+            <div class="chip-group">
+              ${cats.map(c => `<button class="chip ${store.largeCat === c.id ? 'active' : ''}" data-lcat="${c.id}">${c.label}</button>`).join('')}
+            </div>
+            <div class="filter-controls">
+              <select id="large-min" class="select-box">
+                <option value="100" ${store.largeMinMb === 100 ? 'selected' : ''}>≥ 100 MB</option>
+                <option value="1024" ${store.largeMinMb === 1024 ? 'selected' : ''}>≥ 1 GB</option>
+                <option value="5120" ${store.largeMinMb === 5120 ? 'selected' : ''}>≥ 5 GB</option>
+              </select>
+              <div class="search-wrap">
+                <span class="search-wrap-icon">${ICONS.search}</span>
+                <input id="large-q" class="search-box-input" type="text" value="${escapeHtml(store.largeQuery)}" placeholder="搜索文件名…" />
+              </div>
+            </div>
+          </div>
+
+          <div class="list-card">
+            <div class="list-card-body">
+              ${list.length ? list.map(f => {
+                const checked = store.selectedMap.has(f.path);
+                const col = colors[f.cat] || 'var(--accent)';
+                const w = Math.max(4, Math.round((f.size / max) * 100));
+                return `
+                  <div class="item-row">
+                    <button class="checkbox ${checked ? 'checked' : ''}" data-check-item="${escapeHtml(f.path)}" data-src="large">
+                      ${checked ? ICONS.check : ''}
+                    </button>
+                    <div class="group-icon-box" style="background:color-mix(in srgb, ${col} 15%, transparent);color:${col};">
+                      ${ICONS.fileBox}
+                    </div>
+                    <div class="item-main">
+                      <div class="item-name-line">
+                        <span class="item-name">${escapeHtml(f.name)}</span>
+                        ${f.note ? `<span class="meta-badge">${escapeHtml(f.note)}</span>` : ''}
+                      </div>
+                      <div class="item-path mono">${escapeHtml(f.path)}</div>
+                      <div class="item-bar-track"><div class="item-bar-fill" style="width:${w}%;background:${col};"></div></div>
+                    </div>
+                    <span class="meta-tag">${f.age}</span>
+                    <div class="item-size-col mono">${fmtSize(f.size)}</div>
+                    <div class="row-hover-tools">
+                      <button class="btn-icon" title="打开所在位置" data-reveal="${escapeHtml(f.path)}">${ICONS.external}</button>
+                    </div>
+                  </div>
+                `;
+              }).join('') : `<div style="padding:40px;text-align:center;color:var(--secondary);">无匹配文件</div>`}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDevView(drive) {
+      const tabs = [
+        { id: 'all', label: '全部' },
+        { id: 'target', label: 'target' },
+        { id: 'node_modules', label: 'node_modules' },
+        { id: 'cache', label: '包缓存' },
+        { id: 'stale', label: '60 天未改' }
+      ];
+      const list = drive.devItems.filter(d => {
+        if (store.devFilter === 'stale') return d.days >= 60;
+        if (store.devFilter !== 'all' && d.kind !== store.devFilter) return false;
+        return true;
+      }).sort((a, b) => b.size - a.size);
+
+      const hasStale = drive.devItems.some(d => d.days >= 60);
+
+      return `
+        <div class="container">
+          <div class="filter-bar">
+            <div class="chip-group">
+              ${tabs.map(t => `<button class="chip ${store.devFilter === t.id ? 'active' : ''}" data-dfilter="${t.id}">${t.label}</button>`).join('')}
+            </div>
+            ${hasStale ? `
+              <button class="btn" data-action="select-stale-dev">
+                ${ICONS.check}
+                <span>勾选闲置项</span>
+              </button>
+            ` : ''}
+          </div>
+
+          <div class="list-card">
+            <div class="list-card-body">
+              ${list.length ? list.map(d => {
+                const checked = store.selectedMap.has(d.path);
+                return `
+                  <div class="item-row">
+                    <button class="checkbox ${checked ? 'checked' : ''}" data-check-item="${escapeHtml(d.path)}" data-src="dev">
+                      ${checked ? ICONS.check : ''}
+                    </button>
+                    <div class="group-icon-box" style="background:rgba(var(--accent-rgb),0.14);color:var(--accent);">
+                      ${ICONS.code}
+                    </div>
+                    <div class="item-main">
+                      <div class="item-name-line">
+                        <span class="item-name">${escapeHtml(d.project)}</span>
+                        <span class="meta-badge">${escapeHtml(d.tag)}</span>
+                      </div>
+                      <div class="item-path mono">${escapeHtml(d.path)}</div>
+                    </div>
+                    <span class="meta-badge ${d.days >= 60 ? 'warn' : ''}">${d.days} 天前</span>
+                    <div class="item-size-col mono">${fmtSize(d.size)}</div>
+                    <div class="row-hover-tools">
+                      <button class="btn-icon" title="打开所在位置" data-reveal="${escapeHtml(d.path)}">${ICONS.external}</button>
+                    </div>
+                  </div>
+                `;
+              }).join('') : `<div style="padding:40px;text-align:center;color:var(--secondary);">未检测到开发缓存</div>`}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderExploreView(drive) {
+      const curId = store.explorePathIds[store.explorePathIds.length - 1] || drive.tree.id;
+      const trail = findTrail(drive.tree, curId) || [drive.tree];
+      const activeNode = trail[trail.length - 1];
+      const children = (activeNode.children || []).slice().sort((a, b) => b.size - a.size);
+      const total = activeNode.size || 1;
+
+      return `
+        <div class="container">
+          <div class="explorer-toolbar">
+            <nav class="breadcrumbs">
+              ${trail.map((n, i) => `
+                ${i > 0 ? `<span style="color:var(--muted);display:flex;">${ICONS.chevronRight}</span>` : ''}
+                <button class="crumb-btn ${i === trail.length - 1 ? 'current' : ''}" data-crumb="${n.id}">${escapeHtml(n.name)}</button>
+              `).join('')}
+            </nav>
+            <div class="mode-switch">
+              <button class="mode-btn ${store.exploreMode === 'sunburst' ? 'active' : ''}" data-emode="sunburst">环形图</button>
+              <button class="mode-btn ${store.exploreMode === 'treemap' ? 'active' : ''}" data-emode="treemap">方块图</button>
+            </div>
+          </div>
+
+          <div class="explorer-grid">
+            <div class="chart-stage">
+              ${store.exploreMode === 'sunburst' ? renderSunburst(activeNode) : renderTreemap(activeNode)}
+            </div>
+
+            <div class="list-card" style="display:flex;flex-direction:column;">
+              <div class="list-card-body scroll-y" style="flex:1;">
+                ${children.length ? children.map(c => {
+                  const pct = ((c.size / total) * 100).toFixed(1);
+                  const checked = store.selectedMap.has(c.path);
+                  const hasSub = c.children && c.children.length > 0;
+                  return `
+                    <div class="item-row" data-row-arc="${c.id}">
+                      ${c.protected ? `
+                        <span style="width:16px;display:inline-flex;justify-content:center;color:var(--muted);" title="系统目录">${ICONS.lock}</span>
+                      ` : `
+                        <button class="checkbox ${checked ? 'checked' : ''}" data-check-item="${escapeHtml(c.path)}" data-src="tree" data-nid="${c.id}">
+                          ${checked ? ICONS.check : ''}
+                        </button>
+                      `}
+                      <span class="legend-dot" style="background:${c.color || 'var(--accent)'};border-radius:50%;width:8px;height:8px;"></span>
+                      <div class="item-main" style="${hasSub ? 'cursor:pointer;' : ''}" ${hasSub ? `data-drill-node="${c.id}"` : ''}>
+                        <div class="item-name">${escapeHtml(c.name)}</div>
+                        <div class="item-bar-track"><div class="item-bar-fill" style="width:${Math.max(3, Number(pct))}%;background:${c.color || 'var(--accent)'};"></div></div>
+                      </div>
+                      <span class="mono" style="font-size:11.5px;color:var(--muted);width:44px;text-align:right;">${pct}%</span>
+                      <div class="item-size-col mono">${fmtSize(c.size)}</div>
+                      <div class="row-hover-tools">
+                        ${hasSub ? `<button class="btn-icon" title="进入" data-drill-node="${c.id}">${ICONS.chevronRight}</button>` : ''}
+                        <button class="btn-icon" title="打开所在位置" data-reveal="${escapeHtml(c.path)}">${ICONS.external}</button>
+                      </div>
+                    </div>
+                  `;
+                }).join('') : `<div style="padding:48px 16px;text-align:center;color:var(--secondary);">无子目录</div>`}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function render() {
+      const app = document.getElementById('app');
+      app.dataset.preset = store.preset;
+
+      const drive = getDrive();
+      const sum = getCleanSummary(drive);
+      const selected = Array.from(store.selectedMap.values());
+      const selBytes = selected.reduce((s, x) => s + x.size, 0);
+
+      let bodyHtml = '';
+      if (store.scanning) bodyHtml = renderScanning(drive);
+      else if (!drive.scanned) bodyHtml = renderUnscanned(drive);
+      else if (store.activeView === 'smart') bodyHtml = renderSmartView(drive);
+      else if (store.activeView === 'large') bodyHtml = renderLargeView(drive);
+      else if (store.activeView === 'dev') bodyHtml = renderDevView(drive);
+      else bodyHtml = renderExploreView(drive);
+
+      app.innerHTML = `
+        <div class="app-body">
+          <aside class="sidebar">
+            <div class="sidebar-brand">
+              <div class="brand-badge">${ICONS.hardDrive}</div>
+              <span class="brand-title">空间清理</span>
+            </div>
+
+            <div class="sidebar-content scroll-y">
+              <div>
+                <div class="nav-group-label">磁盘</div>
+                <div class="drive-list">
+                  ${store.drives.map(d => {
+                    const pct = Math.round((d.used / d.total) * 100);
+                    const free = Math.max(0, d.total - d.used);
+                    const warn = pct >= 85;
+                    const fillCol = warn ? 'var(--danger)' : pct >= 70 ? 'var(--review)' : 'var(--accent)';
+                    return `
+                      <button class="drive-card ${d.id === store.activeDriveId ? 'active' : ''} ${warn ? 'warn' : ''}" data-drive="${d.id}">
+                        <div class="drive-card-top">
+                          <span class="drive-name">${d.label} (${d.id}:)</span>
+                          <span class="drive-free mono">剩 ${fmtSize(free)}</span>
+                        </div>
+                        <div class="mini-bar">
+                          <div class="mini-bar-fill" style="width:${pct}%;background:${fillCol};"></div>
+                        </div>
+                      </button>
+                    `;
+                  }).join('')}
+                  <button class="btn-pick-folder" data-action="pick-folder">
+                    ${ICONS.folderPlus}
+                    <span>选择文件夹…</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div class="nav-group-label">分类</div>
+                <div class="nav-list">
+                  <button class="nav-item ${store.activeView === 'smart' ? 'active' : ''}" data-view="smart">
+                    <span class="nav-icon">${ICONS.sparkles}</span>
+                    <span class="nav-label">智能清理</span>
+                    ${drive.scanned && sum.total > 0 ? `<span class="nav-pill safe mono">${fmtSize(sum.total)}</span>` : ''}
+                  </button>
+                  <button class="nav-item ${store.activeView === 'large' ? 'active' : ''}" data-view="large">
+                    <span class="nav-icon">${ICONS.fileBox}</span>
+                    <span class="nav-label">大文件</span>
+                    ${drive.scanned ? `<span class="nav-pill mono">${drive.largeFiles.length}</span>` : ''}
+                  </button>
+                  <button class="nav-item ${store.activeView === 'dev' ? 'active' : ''}" data-view="dev">
+                    <span class="nav-icon">${ICONS.code}</span>
+                    <span class="nav-label">开发缓存</span>
+                    ${drive.scanned && sum.dev > 0 ? `<span class="nav-pill mono">${fmtSize(sum.dev)}</span>` : ''}
+                  </button>
+                  <button class="nav-item ${store.activeView === 'explore' ? 'active' : ''}" data-view="explore">
+                    <span class="nav-icon">${ICONS.folder}</span>
+                    <span class="nav-label">目录占用</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          <main class="main-pane">
+            <header class="main-header">
+              <div class="header-left">
+                <span class="header-title">${drive.label} (${drive.id}:)</span>
+                <span class="header-meta mono">${fmtSize(drive.used)} / ${fmtSize(drive.total)}</span>
+              </div>
+
+              <div class="header-right">
+                <div class="theme-Cluster" title="预览主题">
+                  <button class="swatch-btn ${store.preset === 'mocha' ? 'active' : ''}" style="background:#cba6f7;" data-preset-btn="mocha" title="暗紫"></button>
+                  <button class="swatch-btn ${store.preset === 'ocean' ? 'active' : ''}" style="background:#60a5fa;" data-preset-btn="ocean" title="深蓝"></button>
+                  <button class="swatch-btn ${store.preset === 'light' ? 'active' : ''}" style="background:#d4d8e8;" data-preset-btn="light" title="浅色"></button>
+                </div>
+
+                <button class="btn" data-action="start-scan" ${store.scanning ? 'disabled' : ''}>
+                  ${ICONS.refresh}
+                  <span>${drive.scanned ? '重新扫描' : '扫描'}</span>
+                </button>
+              </div>
+            </header>
+
+            <div class="main-scroll scroll-y">
+              ${bodyHtml}
+            </div>
+          </main>
+        </div>
+
+        ${selected.length > 0 ? `
+          <footer class="cleanup-dock">
+            <div class="dock-left">
+              <span class="dock-summary mono">已选 ${selected.length} 项 · ${fmtSize(selBytes)}</span>
+              <button class="dock-link" data-action="toggle-queue">清单</button>
+              <button class="dock-link" data-action="clear-sel">清空</button>
+            </div>
+
+            <div class="dock-actions">
+              <div class="split-btn-wrap ${store.confirmMode === 'permanent' ? 'danger' : ''}">
+                <button class="split-main" data-action="open-confirm">
+                  ${ICONS.trash}
+                  <span>${store.confirmMode === 'permanent' ? '彻底删除' : '移入回收站'}</span>
+                </button>
+                <button class="split-chevron" title="切换删除方式" data-action="toggle-mode-menu">
+                  ${ICONS.chevronDown}
+                </button>
+              </div>
+            </div>
+
+            ${store.showModeMenu ? `
+              <div class="mode-menu">
+                <button class="mode-option" data-pick-mode="trash">
+                  <div>
+                    <div class="mode-option-title">移入回收站</div>
+                    <div class="mode-option-sub">可在系统回收站还原</div>
+                  </div>
+                  ${store.confirmMode === 'trash' ? `<span style="color:var(--accent);display:flex;">${ICONS.check}</span>` : ''}
+                </button>
+                <button class="mode-option" data-pick-mode="permanent">
+                  <div>
+                    <div class="mode-option-title" style="color:var(--danger);">彻底删除</div>
+                    <div class="mode-option-sub">跳过回收站，不可恢复</div>
+                  </div>
+                  ${store.confirmMode === 'permanent' ? `<span style="color:var(--danger);display:flex;">${ICONS.check}</span>` : ''}
+                </button>
+              </div>
+            ` : ''}
+
+            ${store.showQueuePopover ? `
+              <div class="queue-popover">
+                <div style="padding:9px 13px;border-bottom:1px solid var(--hairline);display:flex;align-items:center;justify-content:space-between;font-weight:600;font-size:12.5px;">
+                  <span>待清理 (${selected.length})</span>
+                  <button class="btn-icon" data-action="toggle-queue">${ICONS.x}</button>
+                </div>
+                <div class="scroll-y" style="padding:5px 7px;flex:1;">
+                  ${selected.map(it => `
+                    <div class="item-row" style="padding:6px 8px;">
+                      <div class="item-main">
+                        <div class="item-name">${escapeHtml(it.name)}</div>
+                        <div class="item-path mono">${escapeHtml(it.path)}</div>
+                      </div>
+                      <span class="mono" style="font-size:12px;font-weight:600;">${fmtSize(it.size)}</span>
+                      <button class="btn-icon" data-rm-sel="${escapeHtml(it.path)}">${ICONS.x}</button>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+          </footer>
+        ` : ''}
+
+        ${store.showConfirmModal ? `
+          <div class="modal-backdrop" data-backdrop="1">
+            <div class="modal-card">
+              ${store.confirmMode === 'permanent' ? `
+                <div style="display:flex;align-items:center;gap:7px;font-size:15px;font-weight:700;color:var(--danger);">
+                  ${ICONS.alert}
+                  <span>彻底删除？</span>
+                </div>
+                <div style="font-size:12.5px;color:var(--secondary);margin-top:4px;">
+                  共 ${selected.length} 项（<span class="mono">${fmtSize(selBytes)}</span>），跳过回收站直接删除且无法恢复。
+                </div>
+              ` : `
+                <div style="font-size:15px;font-weight:700;">移入回收站？</div>
+                <div style="font-size:12.5px;color:var(--secondary);margin-top:4px;">
+                  共 ${selected.length} 项（<span class="mono">${fmtSize(selBytes)}</span>），误删可在系统回收站还原。
+                </div>
+              `}
+
+              <div class="scroll-y" style="margin-top:12px;max-height:150px;background:var(--bg);border:1px solid var(--hairline);border-radius:9px;padding:7px 10px;">
+                ${selected.slice(0, 8).map(it => `
+                  <div style="display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:12px;">
+                    <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(it.name)}</span>
+                    <span class="mono" style="color:var(--secondary);flex-shrink:0;">${fmtSize(it.size)}</span>
+                  </div>
+                `).join('')}
+                ${selected.length > 8 ? `<div style="font-size:11px;color:var(--muted);padding-top:4px;">… 另有 ${selected.length - 8} 项</div>` : ''}
+              </div>
+
+              <div style="margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <button style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--secondary);" data-action="toggle-modal-permanent">
+                  <span class="checkbox ${store.confirmMode === 'permanent' ? 'checked' : ''}" style="${store.confirmMode === 'permanent' ? 'background:var(--danger);border-color:var(--danger);' : ''}">
+                    ${store.confirmMode === 'permanent' ? ICONS.check : ''}
+                  </span>
+                  <span>彻底删除</span>
+                </button>
+                <div style="display:flex;gap:8px;">
+                  <button class="btn" data-action="close-confirm">取消</button>
+                  ${store.confirmMode === 'permanent' ? `
+                    <button class="btn btn-danger" data-action="do-clean">彻底删除</button>
+                  ` : `
+                    <button class="btn btn-primary" data-action="do-clean">移入回收站</button>
+                  `}
+                </div>
+              </div>
+            </div>
+          </div>
+        ` : ''}
+
+        ${store.toast ? `
+          <div class="toast-pill">
+            <i class="status-dot"></i>
+            <span>${escapeHtml(store.toast)}</span>
+          </div>
+        ` : ''}
+      `;
+
+      bindEvents();
+    }
+
+    function bindEvents() {
+      const app = document.getElementById('app');
+      const drive = getDrive();
+
+      app.querySelectorAll('[data-preset-btn]').forEach(b => {
+        b.onclick = () => { store.preset = b.dataset.presetBtn; render(); };
+      });
+
+      app.querySelectorAll('[data-drive]').forEach(b => {
+        b.onclick = () => {
+          store.activeDriveId = b.dataset.drive;
+          store.explorePathIds = [getDrive().tree.id];
+          store.showQueuePopover = false;
+          render();
+        };
+      });
+
+      app.querySelectorAll('[data-view]').forEach(b => {
+        b.onclick = () => { store.activeView = b.dataset.view; render(); };
+      });
+
+      app.querySelectorAll('[data-toggle-group]').forEach(el => {
+        el.onclick = (e) => {
+          if (e.target.closest('[data-check-group]')) return;
+          const g = drive.cleanGroups.find(x => x.id === el.dataset.toggleGroup);
+          if (g) { g.expanded = !g.expanded; render(); }
+        };
+      });
+
+      app.querySelectorAll('[data-check-group]').forEach(b => {
+        b.onclick = (e) => {
+          e.stopPropagation();
+          const g = drive.cleanGroups.find(x => x.id === b.dataset.checkGroup);
+          if (!g) return;
+          const all = g.items.every(it => store.selectedMap.has(it.path));
+          for (const it of g.items) {
+            if (all) store.selectedMap.delete(it.path);
+            else store.selectedMap.set(it.path, { id: it.id, name: it.name, path: it.path, size: it.size, driveId: drive.id });
+          }
+          render();
+        };
+      });
+
+      app.querySelectorAll('[data-check-item]').forEach(b => {
+        b.onclick = (e) => {
+          e.stopPropagation();
+          const path = b.dataset.checkItem;
+          if (store.selectedMap.has(path)) {
+            store.selectedMap.delete(path);
+            render();
+            return;
+          }
+          const src = b.dataset.src;
+          let item = null;
+          if (src === 'clean') {
+            const g = drive.cleanGroups.find(x => x.id === b.dataset.gid);
+            item = g?.items.find(x => x.path === path);
+          } else if (src === 'large') {
+            item = drive.largeFiles.find(x => x.path === path);
+          } else if (src === 'dev') {
+            const d = drive.devItems.find(x => x.path === path);
+            if (d) item = { id: d.id, name: `${d.project} (${d.kind})`, path: d.path, size: d.size };
+          } else if (src === 'tree') {
+            const n = findTreeNode(drive.tree, b.dataset.nid);
+            if (n && !n.protected) item = { id: n.id, name: n.name, path: n.path, size: n.size };
+          }
+          if (item) {
+            store.selectedMap.set(path, { ...item, driveId: drive.id });
+            render();
+          }
+        };
+      });
+
+      app.querySelectorAll('[data-lcat]').forEach(b => {
+        b.onclick = () => { store.largeCat = b.dataset.lcat; render(); };
+      });
+
+      const minEl = document.getElementById('large-min');
+      if (minEl) minEl.onchange = () => { store.largeMinMb = Number(minEl.value); render(); };
+
+      const qEl = document.getElementById('large-q');
+      if (qEl) {
+        qEl.oninput = (e) => {
+          store.largeQuery = e.target.value;
+          const pos = e.target.selectionStart;
+          render();
+          const next = document.getElementById('large-q');
+          if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+        };
+      }
+
+      app.querySelectorAll('[data-dfilter]').forEach(b => {
+        b.onclick = () => { store.devFilter = b.dataset.dfilter; render(); };
+      });
+
+      app.querySelectorAll('[data-emode]').forEach(b => {
+        b.onclick = () => { store.exploreMode = b.dataset.emode; render(); };
+      });
+
+      app.querySelectorAll('[data-crumb]').forEach(b => {
+        b.onclick = () => {
+          const idx = store.explorePathIds.indexOf(b.dataset.crumb);
+          if (idx >= 0) { store.explorePathIds = store.explorePathIds.slice(0, idx + 1); render(); }
+        };
+      });
+
+      app.querySelectorAll('[data-drill-node]').forEach(el => {
+        el.onclick = () => {
+          const n = findTreeNode(drive.tree, el.dataset.drillNode);
+          if (n && n.children && n.children.length) {
+            const tr = findTrail(drive.tree, n.id);
+            if (tr) { store.explorePathIds = tr.map(x => x.id); render(); }
+          }
+        };
+      });
+
+      const curId = store.explorePathIds[store.explorePathIds.length - 1] || drive.tree.id;
+      const activeNode = findTreeNode(drive.tree, curId) || drive.tree;
+      const canUp = store.explorePathIds.length > 1;
+      const sbLabel = document.getElementById('sb-label');
+      const sbSize = document.getElementById('sb-size');
+      const sbHint = document.getElementById('sb-hint');
+      const allArcs = app.querySelectorAll('[data-arc-id]');
+
+      allArcs.forEach(arc => {
+        arc.onmouseenter = () => {
+          if (sbLabel) sbLabel.textContent = arc.dataset.arcName;
+          if (sbSize) sbSize.textContent = arc.dataset.arcSize;
+          if (sbHint) sbHint.textContent = arc.dataset.arcPct;
+          allArcs.forEach(other => { other.setAttribute('opacity', other === arc ? '1' : '0.4'); });
+        };
+        arc.onmouseleave = () => {
+          if (sbLabel) sbLabel.textContent = activeNode.name;
+          if (sbSize) sbSize.textContent = fmtSize(activeNode.size);
+          if (sbHint) sbHint.textContent = canUp ? '返回上级' : '';
+          allArcs.forEach(other => { other.setAttribute('opacity', '0.86'); });
+        };
+        arc.onclick = () => {
+          const n = findTreeNode(drive.tree, arc.dataset.arcId);
+          if (n && n.children && n.children.length) {
+            const tr = findTrail(drive.tree, n.id);
+            if (tr) { store.explorePathIds = tr.map(x => x.id); render(); }
+          }
+        };
+      });
+
+      app.querySelectorAll('[data-row-arc]').forEach(row => {
+        row.onmouseenter = () => {
+          const target = app.querySelector(`[data-arc-id="${row.dataset.rowArc}"]`);
+          if (target) target.onmouseenter();
+        };
+        row.onmouseleave = () => {
+          const target = app.querySelector(`[data-arc-id="${row.dataset.rowArc}"]`);
+          if (target) target.onmouseleave();
+        };
+      });
+
+      app.querySelectorAll('[data-sun-up]').forEach(el => {
+        el.onclick = () => {
+          if (store.explorePathIds.length > 1) {
+            store.explorePathIds = store.explorePathIds.slice(0, -1);
+            render();
+          }
+        };
+      });
+
+      app.querySelectorAll('[data-rm-sel]').forEach(b => {
+        b.onclick = () => {
+          store.selectedMap.delete(b.dataset.rmSel);
+          if (!store.selectedMap.size) store.showQueuePopover = false;
+          render();
+        };
+      });
+
+      app.querySelectorAll('[data-reveal]').forEach(b => {
+        b.onclick = (e) => {
+          e.stopPropagation();
+          showToast(`已打开：${b.dataset.reveal}`);
+        };
+      });
+
+      app.querySelectorAll('[data-pick-mode]').forEach(b => {
+        b.onclick = (e) => {
+          e.stopPropagation();
+          store.confirmMode = b.dataset.pickMode;
+          store.showModeMenu = false;
+          render();
+        };
+      });
+
+      app.querySelectorAll('[data-action]').forEach(b => {
+        b.onclick = (e) => {
+          const act = b.dataset.action;
+          if (act === 'start-scan') runScan(drive);
+          else if (act === 'cancel-scan') { store.scanning = false; render(); }
+          else if (act === 'select-all-safe') {
+            for (const g of drive.cleanGroups) {
+              if (g.tier === 'safe') {
+                for (const it of g.items) {
+                  store.selectedMap.set(it.path, { ...it, driveId: drive.id });
+                }
+              }
+            }
+            render();
+          } else if (act === 'select-stale-dev') {
+            for (const d of drive.devItems) {
+              if (d.days >= 60) {
+                store.selectedMap.set(d.path, { id: d.id, name: `${d.project} (${d.kind})`, path: d.path, size: d.size, driveId: drive.id });
+              }
+            }
+            render();
+          } else if (act === 'toggle-sys') {
+            store.showSystemInfo = !store.showSystemInfo;
+            render();
+          } else if (act === 'pick-folder') {
+            showToast('选择文件夹扫描');
+          } else if (act === 'toggle-queue') {
+            store.showModeMenu = false;
+            store.showQueuePopover = !store.showQueuePopover;
+            render();
+          } else if (act === 'clear-sel') {
+            store.selectedMap.clear();
+            store.showQueuePopover = false;
+            store.showModeMenu = false;
+            render();
+          } else if (act === 'toggle-mode-menu') {
+            e.stopPropagation();
+            store.showQueuePopover = false;
+            store.showModeMenu = !store.showModeMenu;
+            render();
+          } else if (act === 'open-confirm') {
+            store.showQueuePopover = false;
+            store.showModeMenu = false;
+            store.showConfirmModal = true;
+            render();
+          } else if (act === 'toggle-modal-permanent') {
+            store.confirmMode = store.confirmMode === 'permanent' ? 'trash' : 'permanent';
+            render();
+          } else if (act === 'close-confirm') {
+            store.showConfirmModal = false;
+            render();
+          } else if (act === 'do-clean') {
+            performClean();
+          }
+        };
+      });
+
+      app.onclick = (e) => {
+        if (store.showModeMenu && !e.target.closest('.mode-menu') && !e.target.closest('[data-action="toggle-mode-menu"]')) {
+          store.showModeMenu = false;
+          render();
+        }
+      };
+
+      const bd = app.querySelector('[data-backdrop]');
+      if (bd) bd.onclick = (e) => { if (e.target === bd) { store.showConfirmModal = false; render(); } };
+    }
+
+    function runScan(drive) {
+      if (store.scanning) return;
+      store.scanning = true;
+      store.scanProgress = 0;
+      store.scanLiveFiles = 0;
+      store.scanLiveBytes = 0;
+      render();
+
+      const totalFiles = drive.id === 'C' ? 642190 : drive.id === 'D' ? 418920 : 196400;
+      const start = performance.now();
+      const dur = 1000;
+
+      function frame(now) {
+        if (!store.scanning) return;
+        const p = Math.min(1, (now - start) / dur);
+        const ease = 1 - Math.pow(1 - p, 2.2);
+        store.scanProgress = Math.round(ease * 100);
+        store.scanLiveFiles = Math.round(totalFiles * ease);
+        store.scanLiveBytes = drive.used * ease;
+        render();
+        if (p < 1) requestAnimationFrame(frame);
+        else {
+          store.scanning = false;
+          drive.scanned = true;
+          drive.fileCount = totalFiles;
+          store.explorePathIds = [drive.tree.id];
+          render();
+        }
+      }
+      requestAnimationFrame(frame);
+    }
+
+    function performClean() {
+      const selected = Array.from(store.selectedMap.values());
+      if (!selected.length) return;
+      const paths = new Set(selected.map(x => x.path));
+      let totalFreed = 0;
+
+      for (const d of store.drives) {
+        const dFreed = selected.filter(x => x.driveId === d.id).reduce((s, x) => s + x.size, 0);
+        totalFreed += dFreed;
+        d.used = Math.max(0, d.used - dFreed);
+        d.cleanGroups.forEach(g => { g.items = g.items.filter(i => !paths.has(i.path)); });
+        d.cleanGroups = d.cleanGroups.filter(g => g.items.length > 0);
+        d.largeFiles = d.largeFiles.filter(f => !paths.has(f.path));
+        d.devItems = d.devItems.filter(v => !paths.has(v.path));
+
+        function prune(node) {
+          if (!node.children) return 0;
+          let removed = 0;
+          node.children = node.children.filter(c => {
+            if (paths.has(c.path)) { removed += c.size; return false; }
+            removed += prune(c);
+            return true;
+          });
+          node.size = Math.max(0, node.size - removed);
+          return removed;
+        }
+        prune(d.tree);
+      }
+
+      const wasPermanent = store.confirmMode === 'permanent';
+      store.selectedMap.clear();
+      store.showConfirmModal = false;
+      store.showQueuePopover = false;
+      showToast(wasPermanent ? `已彻底删除 · ${fmtSize(totalFreed)}` : `已移入回收站 · ${fmtSize(totalFreed)}`);
+      render();
+    }
+
+    window.addEventListener('themechange', () => {
+      store.preset = document.documentElement.classList.contains('light') ? 'light' : 'mocha';
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>

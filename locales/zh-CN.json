@@ -1,0 +1,11 @@
+{
+  "app.title": "空间清理",
+  "widget.title": "磁盘容量",
+  "widget.refresh": "刷新盘符",
+  "widget.empty": "暂无可用磁盘。",
+  "widget.used": "已用",
+  "command.scanDrive": "扫描盘符",
+  "command.scanSystem": "扫描系统盘占用",
+  "search.scan": "扫描",
+  "search.free": "可用"
+}

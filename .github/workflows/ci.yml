@@ -1,0 +1,56 @@
+name: Windows CI
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: '12.3.4'
+          cache: true
+          cache_dependency_path: web/pnpm-lock.yaml
+          package_json_file: web/package.json
+      - name: Set up Rust for Windows x64
+        run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --component rustfmt --component clippy
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Lint Rust
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Build and verify the plugin package
+        shell: pwsh
+        run: |
+          $options = @{}
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $options.Version = $env:GITHUB_REF_NAME.Substring(1)
+          }
+          ./build.ps1 @options
+          ./scripts/test-package.ps1 @options
+      - name: Test the Windows release build
+        run: cargo test --release --locked --all-targets -- --test-threads=1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: superquail.diskstat
+          path: |
+            dist/superquail.diskstat.qcplugin.zip
+            dist/superquail.diskstat.qcplugin.zip.sha256
+          if-no-files-found: error
+          compression-level: 0

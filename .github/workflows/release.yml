@@ -1,0 +1,29 @@
+name: Publish plugin release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: superquail.diskstat
+          path: dist
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/superquail.diskstat.qcplugin.zip
+            dist/superquail.diskstat.qcplugin.zip.sha256
+          fail_on_unmatched_files: true

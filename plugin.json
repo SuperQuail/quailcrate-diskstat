@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "hostApiVersion": 2,
+  "uiVersion": 2,
+  "id": "superquail.diskstat",
+  "name": "Storage Cleaner",
+  "description": "Review caches, large files and folder usage. Recycle or permanently delete selected items.",
+  "version": "0.2.0",
+  "runtime": "dll",
+  "entry": "diskstat.dll",
+  "platform": "windows/amd64",
+  "abiVersion": 2,
+  "icon": "assets/icon.png",
+  "contributes": ["appTabs", "widgets", "commands", "tray", "quailcrate.search.provider"],
+  "permissions": [],
+  "localizations": {
+    "zh-CN": {"name": "空间清理", "description": "查看缓存、大文件与目录占用，将选中项移入回收站或彻底删除。"},
+    "en-US": {"name": "Storage Cleaner", "description": "Review caches, large files and folder usage. Recycle or permanently delete selected items."}
+  }
+}

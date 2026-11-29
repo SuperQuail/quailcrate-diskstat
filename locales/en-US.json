@@ -1,0 +1,11 @@
+{
+  "app.title": "Storage Cleaner",
+  "widget.title": "Drive capacity",
+  "widget.refresh": "Refresh drives",
+  "widget.empty": "No drives are available.",
+  "widget.used": "used",
+  "command.scanDrive": "Scan a drive",
+  "command.scanSystem": "Scan system drive",
+  "search.scan": "Scan",
+  "search.free": "free"
+}

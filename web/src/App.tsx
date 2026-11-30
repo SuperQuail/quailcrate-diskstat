@@ -12,6 +12,21 @@ import CleanupDock from './components/CleanupDock';
 import ConfirmModal from './components/ConfirmModal';
 import type { Selection } from './components/Rows';
 
+const issueLabels = new Map<string, [string, string]>([
+  ['preflightFailed', ['条目未通过清理前校验', 'Item did not pass cleanup checks']],
+  ['cooldown', ['条目最近有变动，稍后才能清理', 'Item changed too recently to clean']],
+  ['newEntry', ['条目在扫描后新增', 'Item appeared after the scan']],
+  ['missing', ['条目已从扫描路径消失', 'Item is missing from the scanned path']],
+  ['guarded', ['相关应用仍在运行', 'A related application is still running']],
+  ['changed', ['条目在清理前发生变化', 'Item changed before cleanup']],
+  ['modeMismatch', ['系统未按所选模式删除', 'Windows could not use the selected deletion mode']],
+  ['queueFailed', ['无法将条目加入删除队列', 'Could not queue the item for deletion']],
+  ['deleteFailed', ['系统删除失败', 'Windows could not delete the item']],
+  ['batchInterrupted', ['系统中断了删除批次', 'Windows stopped the deletion batch']],
+  ['shellUnavailable', ['无法启动系统删除', 'Could not start Windows deletion']],
+  ['verificationFailed', ['无法确认条目已删除', 'Could not verify that the item was deleted']],
+]);
+
 function argsFor(items: SelectedTarget[], permanent: boolean): Actions['items.trashBatch'] {
   return {
     permanent,
@@ -34,7 +49,7 @@ function Workspace({ state, send, error, setError, host }: ReturnType<typeof use
     [confirm, setConfirm] = useState(false),
     [permanent, setPermanent] = useState(false),
     [sending, setSending] = useState(false);
-  const [toast, setToast] = useState(''),
+  const [toast, setToast] = useState<{ text: string; detail?: string; warning?: boolean } | null>(null),
     lastNotice = useRef(''),
     lastServerError = useRef(''),
     submitLock = useRef(false);
@@ -46,6 +61,13 @@ function Workspace({ state, send, error, setError, host }: ReturnType<typeof use
   const scanning = state.phase === 'scanning';
   const ready = state.phase === 'ready' && keyPath(path) === keyPath(state.scan.targetPath);
   const busy = !!state.busy || state.scan.busyCleaning || sending || awaitingResult;
+  const cleanup = state.scan.cleanupProgress;
+  const processed = cleanup?.processed.toLocaleString(state.locale);
+  const cleanupPhase = {
+    checking: t('正在校验文件…', 'Checking files…'),
+    deleting: t('正在删除…', 'Deleting…'),
+    updating: t('正在更新扫描结果…', 'Updating scan results…'),
+  };
   const label = drive
     ? (drive.label || t('本地磁盘', 'Local disk')) + ' (' + drive.root.slice(0, 2) + ')'
     : path || t('磁盘', 'Disks');
@@ -64,43 +86,86 @@ function Workspace({ state, send, error, setError, host }: ReturnType<typeof use
       (state.lastNotice &&
         (state.lastNotice.id == null || state.lastNotice.id !== submittedState.current.lastNotice?.id))
     ) {
-      if (state.error) setToast(state.error);
+      if (state.error) setToast({ text: state.error, warning: true });
       setAwaitingResult(false);
     }
   }, [awaitingResult, state]);
   useEffect(() => {
     if (!error) return;
-    setToast(error);
+    setToast({ text: error, warning: true });
     setError('');
   }, [error, setError]);
   useEffect(() => {
-    if (state.error && state.error !== lastServerError.current) setToast(state.error);
+    if (state.error && state.error !== lastServerError.current)
+      setToast({ text: state.error, warning: true });
     lastServerError.current = state.error || '';
   }, [state.error]);
   useEffect(() => {
     const notice = state.lastNotice,
       id = JSON.stringify(notice);
     if (notice && id !== lastNotice.current) {
-      if (notice.deletedCount > 0 || notice.skippedCount === 0) setSelected(new Map());
+      if (notice.remainingTargets) {
+        const remaining = new Map(notice.remainingTargets.map(({ nodeId, bytes }) => [nodeId, bytes]));
+        setSelected((previous) => {
+          const next = new Map<string, SelectedTarget>();
+          for (const [path, item] of previous) {
+            const bytes = remaining.get(item.nodeId);
+            if (bytes !== undefined) next.set(path, { ...item, bytes });
+          }
+          return next;
+        });
+      } else if (notice.deletedCount > 0 || notice.skippedCount === 0) {
+        setSelected(new Map());
+      }
       setConfirm(false);
       const result: string[] = [];
-      if (notice.deletedCount || !notice.skippedCount) {
+      const count = (value: number) => value.toLocaleString(state.locale);
+      if (notice.cancelled) result.push(t('清理已取消', 'Cleanup canceled'));
+      if (notice.deletedCount) {
+        const deleted = count(notice.deletedCount);
         result.push(
           notice.permanent
-            ? t('已彻底删除', 'Permanently deleted')
-            : t('已移入回收站', 'Moved to Recycle Bin'),
+            ? t(`已彻底删除 ${deleted} 项`, `${deleted} permanently deleted`)
+            : t(`已移入回收站 ${deleted} 项`, `${deleted} moved to Recycle Bin`),
           size(notice.freedBytes),
         );
       }
       if (notice.skippedCount)
-        result.push(t('跳过 ' + notice.skippedCount + ' 项', notice.skippedCount + ' skipped'));
-      setToast(result.join(' · '));
+        result.push(t(`跳过 ${count(notice.skippedCount)} 项`, `${count(notice.skippedCount)} skipped`));
+      if (notice.failedCount)
+        result.push(t(`失败 ${count(notice.failedCount)} 项`, `${count(notice.failedCount)} failed`));
+      if (notice.notAttemptedCount)
+        result.push(
+          t(
+            `未执行 ${count(notice.notAttemptedCount)} 项`,
+            `${count(notice.notAttemptedCount)} not attempted`,
+          ),
+        );
+      const issue = notice.firstIssue;
+      let detail: string | undefined;
+      if (issue) {
+        const reason = issueLabels.get(issue.reason);
+        const code = issue.hresult == null
+          ? ''
+          : `0x${(issue.hresult >>> 0).toString(16).padStart(8, '0').toUpperCase()}`;
+        const label = reason ? t(...reason) : t('清理遇到问题', 'A cleanup issue occurred');
+        detail = [label, code, issue.path]
+          .filter(Boolean)
+          .join(' · ');
+      }
+      setToast({
+        text: result.join(' · ') || t('清理完成', 'Cleanup complete'),
+        detail,
+        warning: Boolean(
+          notice.cancelled || notice.skippedCount || notice.failedCount || notice.notAttemptedCount || issue,
+        ),
+      });
     }
     lastNotice.current = id;
   }, [state.lastNotice]); // Only a new backend result should replay a notice.
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(''), 5500);
+    const timer = setTimeout(() => setToast(null), toast.warning ? 10000 : 5500);
     return () => clearTimeout(timer);
   }, [toast]);
   useEffect(() => {
@@ -125,12 +190,13 @@ function Workspace({ state, send, error, setError, host }: ReturnType<typeof use
     }
     // The longer boolean spelling also covers switching mode after selecting the items.
     if (new TextEncoder().encode(JSON.stringify(argsFor([...map.values()], false))).length > 64 * 1024) {
-      setToast(
-        t(
+      setToast({
+        text: t(
           '清单已超过单次操作上限，请分批勾选。',
           'This selection exceeds the batch limit. Select fewer items.',
         ),
-      );
+        warning: true,
+      });
       return;
     }
     setSelected(map);
@@ -190,9 +256,18 @@ function Workspace({ state, send, error, setError, host }: ReturnType<typeof use
             </div>
             <div className="header-right">
               {state.scan.busyCleaning && (
-                <span role="status" className="header-meta">
-                  {t('正在清理…', 'Cleaning…')}
-                </span>
+                <div className="cleanup-status header-meta">
+                  <span role="status">
+                    {cleanup ? cleanupPhase[cleanup.phase] : t('正在清理…', 'Cleaning…')}
+                  </span>
+                  {cleanup && cleanup.phase !== 'updating' && (cleanup.processed > 0 || !!cleanup.total) && (
+                    <span className="mono">
+                      {cleanup.total
+                        ? `${processed} / ${cleanup.total.toLocaleString(state.locale)} ${t('项', 'items')}`
+                        : t(`已处理 ${processed} 项`, `${processed} processed`)}
+                    </span>
+                  )}
+                </div>
               )}
               {!host && (
                 <div className="theme-Cluster" aria-label={t('预览主题', 'Preview theme')}>
@@ -304,9 +379,12 @@ function Workspace({ state, send, error, setError, host }: ReturnType<typeof use
         />
       )}
       {toast && (
-        <div className="toast-pill" role="status">
-          <i className="status-dot" />
-          {toast}
+        <div className="toast-pill" data-warning={toast.warning || undefined} role="status">
+          <i className="status-dot" aria-hidden="true" />
+          <div>
+            {toast.text}
+            {toast.detail && <div className="toast-detail">{toast.detail}</div>}
+          </div>
         </div>
       )}
     </div>

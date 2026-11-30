@@ -4,7 +4,10 @@ mod jobs;
 mod tests;
 mod view;
 
-use crate::ops::shell::{self, Drive};
+use crate::ops::{
+    recycle::CleanupProgress,
+    shell::{self, Drive},
+};
 use crate::protocol::{self, Request};
 use crate::scanner::{CancelToken, ScanProgress};
 use parking_lot::Mutex;
@@ -19,6 +22,11 @@ static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(Default::default);
 const PAGE: &[u8] = br#"{"type":"page.notify","tabId":"analyzer"}"#;
 const WIDGETS: &[u8] = br#"{"type":"widget.refresh"}"#;
 type Result<T> = std::result::Result<T, String>;
+
+struct Cleaning {
+    cancel: CancelToken,
+    progress: Arc<CleanupProgress>,
+}
 
 #[derive(Default)]
 struct Session {
@@ -39,7 +47,7 @@ struct Session {
     error: String,
     picking: bool,
     revealing: bool,
-    cleaning: Option<CancelToken>,
+    cleaning: Option<Cleaning>,
     notice_id: u64,
     last_notice: Option<Value>,
 }
@@ -81,6 +89,12 @@ impl Session {
             .as_millis() as u64)
             .into();
         scan["busyCleaning"] = self.cleaning.is_some().into();
+        if let Some(cleaning) = &self.cleaning {
+            let progress = cleaning.progress.snapshot();
+            scan["cleanupProgress"] = json!({
+                "phase": progress.phase, "processed": progress.processed, "total": progress.total
+            });
+        }
         scan["generation"] = self.generation.into();
         if let Some(progress) = &self.progress {
             let (files, dirs, bytes) = progress.counts();

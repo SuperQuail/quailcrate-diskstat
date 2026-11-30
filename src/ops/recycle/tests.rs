@@ -4,7 +4,7 @@ use crate::{
     scanner::{ScanProgress, scan},
 };
 use std::os::windows::fs::OpenOptionsExt;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Keep the shell integration tests confined to fresh directories owned by this process.
 struct Fixture(PathBuf);
@@ -64,22 +64,28 @@ fn system32_is_rejected_before_scheduling_shell_work() {
 }
 
 #[test]
-fn stale_directory_membership_is_rejected_without_shell_work() {
+fn permanent_deletion_preserves_files_created_after_scan() {
     let fixture = Fixture::new();
     let parent = fixture.0.join("project");
     fs::create_dir(&parent).unwrap();
-    fs::write(parent.join("original"), b"x").unwrap();
+    let original = parent.join("original");
+    fs::write(&original, b"x").unwrap();
     let tree = fixture.scan();
     let report = cleaner::analyze(&tree);
     let id = tree.find_path(&parent).unwrap();
-    fs::write(parent.join("fresh.vhdx"), b"x").unwrap();
-    assert!(!unchanged_subtree(
-        &tree,
-        &report,
-        id,
-        &parent,
-        &CancelToken::new()
-    ));
+    let fresh = parent.join("fresh.vhdx");
+    fs::write(&fresh, b"x").unwrap();
+    let request = TrashRequest {
+        path: parent.clone(),
+        node_id: Some(id),
+        mode: CleanMode::RemoveDir,
+        expect_bytes: tree.get(id).unwrap().alloc_size,
+    };
+    let outcome = trash_batch(&tree, &report, &[request], &CancelToken::new(), true).unwrap();
+    assert!(gone(&original));
+    assert!(parent.is_dir() && fresh.is_file());
+    assert_eq!(outcome.removed, [tree.find_path(&original).unwrap()]);
+    assert_eq!(outcome.skipped_count, 1);
 }
 
 #[test]
@@ -177,7 +183,10 @@ fn empty_children_uses_one_recycle_transaction_and_preserves_new_entries_and_she
     }];
     let outcome = trash_batch(&tree, &report, &items, &CancelToken::new(), false).unwrap();
     assert_eq!(
-        (outcome.removed.len(), outcome.skipped_count),
+        (
+            outcome.removed.len(),
+            outcome.skipped_count + outcome.failed_count
+        ),
         (2, 2),
         "shell after operation: {:?}",
         fs::read_dir(&cache)
@@ -185,6 +194,8 @@ fn empty_children_uses_one_recycle_transaction_and_preserves_new_entries_and_she
             .map(|e| e.unwrap().file_name())
             .collect::<Vec<_>>()
     );
+    assert!(outcome.skipped_count >= 1);
+    assert_eq!(outcome.not_attempted_count, 0);
     assert!(cache.is_dir());
     assert!(cache.join("new-after-scan").is_file());
     assert!(locked_path.is_file());
@@ -263,11 +274,191 @@ fn partial_permanent_directory_deletion_reports_actual_removals() {
     };
     let outcome = trash_batch(&tree, &report, &[request], &CancelToken::new(), true).unwrap();
     assert!(folder.is_dir() && files[4].is_file());
-    assert!(outcome.skipped_count > 0);
+    assert_eq!(outcome.skipped_count + outcome.failed_count, 1);
     for file in files {
         let child = tree.find_path(&file).unwrap();
         assert_eq!(outcome.removed.contains(&child), gone(&file), "{file:?}");
     }
+}
+
+#[test]
+fn rejected_item_does_not_cancel_later_deletions() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("quailcrate-cleanup-retry-regression");
+    fs::create_dir(&root).unwrap();
+    let files = ["before.bin", "changed.bin", "after.bin"].map(|name| root.join(name));
+    struct TestFiles<'a> {
+        root: &'a Path,
+        files: &'a [PathBuf],
+    }
+    impl Drop for TestFiles<'_> {
+        fn drop(&mut self) {
+            for file in self.files {
+                let _ = fs::remove_file(file);
+            }
+            let _ = fs::remove_dir(self.root);
+        }
+    }
+    let _fixture = TestFiles {
+        root: &root,
+        files: &files,
+    };
+    for file in &files {
+        fs::write(file, b"original").unwrap();
+    }
+
+    let tree = scan(&root, true, &ScanProgress::default()).unwrap();
+    let report = cleaner::analyze(&tree);
+    let cancel = CancelToken::new();
+    let progress = Arc::new(CleanupProgress::default());
+    let candidates: Vec<_> = files
+        .iter()
+        .map(|path| {
+            let id = tree.find_path(path).unwrap();
+            Candidate {
+                id,
+                path: path.clone(),
+                identity: Identity::from_tree(&tree, id).unwrap(),
+            }
+        })
+        .collect();
+    let mut batch = Batch {
+        tree: &tree,
+        report: &report,
+        cancel: &cancel,
+        progress: &progress,
+        now: 0,
+        ancestors: AncestorCache::default(),
+        queued: Vec::new(),
+        result: BatchResult::default(),
+    };
+    let before = candidates[0].id;
+    let after = candidates[2].id;
+    // The file changes after preflight but before deletion verifies its handle.
+    fs::write(&files[1], b"modified after preflight").unwrap();
+    batch.execute(candidates, true);
+
+    assert!(gone(&files[0]));
+    assert_eq!(fs::read(&files[1]).unwrap(), b"modified after preflight");
+    assert!(gone(&files[2]));
+    assert_eq!(batch.result.removed, [before, after]);
+    assert_eq!(batch.result.skipped_count, 1);
+    assert_eq!(batch.result.failed_count, 0);
+    assert_eq!(batch.result.not_attempted_count, 0);
+    let issue = batch.result.first_issue.unwrap();
+    assert_eq!(issue.path.as_deref(), Some(files[1].as_path()));
+    assert_eq!(issue.reason, "changed");
+}
+
+#[test]
+fn recycle_non_empty_nested_directories_succeeds_without_mtime_abort() {
+    let fixture = Fixture::new();
+    let cache = fixture.cache();
+    for dir_idx in 0..5 {
+        let sub = cache.join(format!("sub-{dir_idx}"));
+        fs::create_dir(&sub).unwrap();
+        for file_idx in 0..8 {
+            let f = sub.join(format!("f-{file_idx}.tmp"));
+            fs::write(&f, vec![dir_idx as u8; 4096]).unwrap();
+        }
+    }
+    let tree = fixture.scan();
+    let report = cleaner::analyze(&tree);
+    let id = tree.find_path(&cache).unwrap();
+    let request = TrashRequest {
+        path: cache.clone(),
+        node_id: Some(id),
+        mode: CleanMode::EmptyChildren,
+        expect_bytes: report.policy(id).unwrap().bytes,
+    };
+    let outcome = trash_batch(&tree, &report, &[request], &CancelToken::new(), false).unwrap();
+    assert_eq!(outcome.removed.len(), 7);
+    assert_eq!(outcome.skipped_count, 0);
+    assert_eq!(outcome.failed_count, 0);
+    assert_eq!(outcome.not_attempted_count, 0);
+    assert!(cache.is_dir());
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
+}
+
+#[test]
+fn parallel_permanent_delete_removes_large_nested_tree_quickly() {
+    let fixture = Fixture::new();
+    let root = fixture.0.join("many-temp");
+    fs::create_dir(&root).unwrap();
+    for d in 0..20 {
+        let sub = root.join(format!("dir-{d:02}"));
+        fs::create_dir(&sub).unwrap();
+        for f in 0..40 {
+            fs::write(sub.join(format!("item-{f:02}.tmp")), b"temp-payload").unwrap();
+        }
+    }
+    let tree = fixture.scan();
+    let report = cleaner::analyze(&tree);
+    let id = tree.find_path(&root).unwrap();
+    let request = TrashRequest {
+        path: root.clone(),
+        node_id: Some(id),
+        mode: CleanMode::RemoveDir,
+        expect_bytes: tree.get(id).unwrap().alloc_size,
+    };
+    let start = std::time::Instant::now();
+    let outcome = trash_batch(&tree, &report, &[request], &CancelToken::new(), true).unwrap();
+    let elapsed = start.elapsed();
+    assert!(gone(&root), "root directory should be completely removed");
+    assert_eq!(outcome.removed, [id]);
+    assert_eq!(outcome.failed_count, 0);
+    assert_eq!(outcome.skipped_count, 0);
+    assert!(
+        elapsed.as_secs() < 5,
+        "800 nested files permanent delete took too long: {elapsed:?}"
+    );
+}
+
+#[test]
+fn rejected_recycle_item_does_not_cancel_later_deletions() {
+    let fixture = Fixture::new();
+    let files = ["r-before.bin", "r-changed.bin", "r-after.bin"].map(|n| fixture.0.join(n));
+    for file in &files {
+        fs::write(file, b"original").unwrap();
+    }
+    let tree = fixture.scan();
+    let report = cleaner::analyze(&tree);
+    let cancel = CancelToken::new();
+    let progress = Arc::new(CleanupProgress::default());
+    let candidates: Vec<_> = files
+        .iter()
+        .map(|path| {
+            let id = tree.find_path(path).unwrap();
+            Candidate {
+                id,
+                path: path.clone(),
+                identity: Identity::from_tree(&tree, id).unwrap(),
+            }
+        })
+        .collect();
+    let mut batch = Batch {
+        tree: &tree,
+        report: &report,
+        cancel: &cancel,
+        progress: &progress,
+        now: 0,
+        ancestors: AncestorCache::default(),
+        queued: Vec::new(),
+        result: BatchResult::default(),
+    };
+    let before = candidates[0].id;
+    let after = candidates[2].id;
+    fs::write(&files[1], b"modified before recycle").unwrap();
+    batch.execute(candidates, false);
+
+    assert!(gone(&files[0]));
+    assert_eq!(fs::read(&files[1]).unwrap(), b"modified before recycle");
+    assert!(gone(&files[2]));
+    assert_eq!(batch.result.removed, [before, after]);
+    assert_eq!(batch.result.skipped_count, 1);
+    assert_eq!(batch.result.failed_count, 0);
+    assert_eq!(batch.result.not_attempted_count, 0);
 }
 
 #[test]

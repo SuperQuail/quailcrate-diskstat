@@ -111,6 +111,11 @@ export interface PageState {
     freeBytes: number;
     elapsedMs: number;
     busyCleaning: boolean;
+    cleanupProgress?: {
+      phase: 'checking' | 'deleting' | 'updating';
+      processed: number;
+      total?: number | null;
+    } | null;
     generation: number;
   };
   panorama: Panorama;
@@ -126,6 +131,11 @@ export interface PageState {
     freedBytes: number;
     deletedCount: number;
     skippedCount: number;
+    failedCount?: number;
+    notAttemptedCount?: number;
+    cancelled?: boolean;
+    firstIssue?: { path?: string | null; reason: string; hresult?: number | null } | null;
+    remainingTargets?: { nodeId: number; bytes: number }[];
     permanent?: boolean;
     id?: number;
   } | null;

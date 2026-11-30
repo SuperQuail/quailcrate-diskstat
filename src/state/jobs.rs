@@ -1,4 +1,5 @@
-use super::{Analysis, PAGE, Result, SESSION, Session, WIDGETS};
+use super::{Analysis, Cleaning, PAGE, Result, SESSION, Session, WIDGETS};
+use crate::cleaner::CleanMode;
 use crate::ops::{recycle, shell};
 use crate::scanner::{self, ScanProgress};
 use serde_json::json;
@@ -129,52 +130,80 @@ impl Session {
         }
         let mut analysis = self.analysis.take().ok_or("No completed scan")?;
         let cancel = scanner::CancelToken::new();
-        self.cleaning = Some(cancel.clone());
+        let progress = Arc::new(recycle::CleanupProgress::default());
+        self.cleaning = Some(Cleaning {
+            cancel: cancel.clone(),
+            progress: progress.clone(),
+        });
         self.error.clear();
         self.last_notice = None;
         let ticket = self.generation;
         self.spawn(move || {
-            let outcome =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_> {
-                    let result = recycle::trash_batch(
-                        &analysis.tree,
-                        &analysis.report,
-                        &items,
-                        &cancel,
-                        permanent,
-                    )?;
-                    if cancel.cancelled() {
-                        return Err("Cleanup cancelled".into());
+            let outcome = thread::scope(|scope| {
+                let (done, wait) = mpsc::channel::<()>();
+                let progress_ref = &progress;
+                scope.spawn(move || {
+                    let mut previous = None;
+                    loop {
+                        let progress = progress_ref.snapshot();
+                        let current = (progress.phase, progress.processed, progress.total);
+                        if previous != Some(current) {
+                            crate::notify(PAGE);
+                            previous = Some(current);
+                        }
+                        if wait.recv_timeout(Duration::from_millis(250))
+                            != Err(mpsc::RecvTimeoutError::Timeout)
+                        {
+                            break;
+                        }
                     }
-                    let freed = analysis
-                        .tree
-                        .remove_many(&result.removed)
-                        .map_err(|e| e.to_string())?;
-                    analysis.report = crate::cleaner::analyze(&analysis.tree);
-                    Ok((
-                        analysis.overview(),
-                        freed,
-                        result.removed.len(),
-                        result.skipped_count,
-                    ))
-                }));
+                });
+                let result =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_> {
+                        let result = recycle::trash_batch_with_progress(
+                            &analysis.tree,
+                            &analysis.report,
+                            &items,
+                            &cancel,
+                            permanent,
+                            &progress,
+                        )?;
+                        let (overview, freed) = if result.removed.is_empty() {
+                            (None, 0)
+                        } else {
+                            progress.start_updating();
+                            let freed = analysis
+                                .tree
+                                .remove_many(&result.removed)
+                                .map_err(|e| e.to_string())?;
+                            analysis.report = crate::cleaner::analyze(&analysis.tree);
+                            (Some(analysis.overview()), freed)
+                        };
+                        Ok((
+                            overview,
+                            cleanup_notice(&analysis, &items, result, freed, permanent),
+                        ))
+                    }));
+                drop(done);
+                result
+            });
             let mut s = SESSION.lock();
             if s.stopped || s.generation != ticket {
                 return;
             }
             s.cleaning = None;
             match outcome {
-                Ok(Ok((overview, freed, deleted, skipped))) => {
+                Ok(Ok((overview, mut notice))) => {
                     s.analysis = Some(analysis);
-                    s.overview = Some(overview);
-                    let zoom = s.view.zoom;
-                    s.view.navigate(zoom);
-                    s.set_explorer();
+                    if let Some(overview) = overview {
+                        s.overview = Some(overview);
+                        let zoom = s.view.zoom;
+                        s.view.navigate(zoom);
+                        s.set_explorer();
+                    }
                     s.notice_id += 1;
-                    s.last_notice = Some(json!({
-                        "id": s.notice_id, "freedBytes": freed,
-                        "deletedCount": deleted, "skippedCount": skipped, "permanent": permanent
-                    }));
+                    notice["id"] = s.notice_id.into();
+                    s.last_notice = Some(notice);
                     s.refresh();
                 }
                 Ok(Err(err)) => {
@@ -193,6 +222,46 @@ impl Session {
         });
         Ok(())
     }
+}
+
+fn cleanup_notice(
+    analysis: &Analysis,
+    items: &[recycle::TrashRequest],
+    result: recycle::BatchResult,
+    freed: u64,
+    permanent: bool,
+) -> serde_json::Value {
+    let mut remaining = Vec::new();
+    if result.skipped_count > 0 || result.failed_count > 0 || result.not_attempted_count > 0 {
+        for item in items {
+            let Some(id) = item.node_id.or_else(|| analysis.tree.find_path(&item.path)) else {
+                continue;
+            };
+            let Some(node) = analysis.tree.get(id) else {
+                continue;
+            };
+            let (mode, bytes) = match analysis.report.policy(id) {
+                Some(policy) => (policy.mode, policy.bytes),
+                None if node.is_dir() => (CleanMode::RemoveDir, node.alloc_size),
+                None => (CleanMode::RemoveFile, node.alloc_size),
+            };
+            if mode == item.mode && !analysis.report.is_protected(id) {
+                remaining.push(json!({"nodeId": id, "bytes": bytes}));
+            }
+        }
+    }
+    let issue = result.first_issue.map(|issue| {
+        json!({
+            "reason": issue.reason, "path": issue.path.map(|path| path.to_string_lossy().into_owned()),
+            "hresult": issue.code
+        })
+    });
+    json!({
+        "freedBytes": freed, "deletedCount": result.removed.len(),
+        "skippedCount": result.skipped_count, "failedCount": result.failed_count,
+        "notAttemptedCount": result.not_attempted_count, "cancelled": result.cancelled,
+        "permanent": permanent, "firstIssue": issue, "remainingTargets": remaining
+    })
 }
 
 fn run_scan(path: PathBuf, ticket: u64, progress: Arc<ScanProgress>) {
@@ -248,8 +317,8 @@ pub(super) fn stop() {
         if let Some(p) = &s.progress {
             p.cancel();
         }
-        if let Some(cancel) = &s.cleaning {
-            cancel.cancel();
+        if let Some(cleaning) = &s.cleaning {
+            cleaning.cancel.cancel();
         }
         std::mem::take(&mut s.jobs)
     };

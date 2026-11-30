@@ -405,6 +405,13 @@ button:disabled {
   flex-shrink: 0;
 }
 
+.cleanup-status {
+  display: grid;
+  text-align: right;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
 .theme-Cluster {
   display: inline-flex;
   align-items: center;
@@ -1213,8 +1220,18 @@ button:disabled {
 .status-dot {
   width: 6px;
   height: 6px;
+  flex-shrink: 0;
   border-radius: 50%;
   background: var(--safe);
+}
+
+.toast-pill[data-warning] .status-dot {
+  background: var(--warning);
+}
+
+.toast-detail {
+  margin-top: 3px;
+  color: var(--muted);
 }
 
 :root {

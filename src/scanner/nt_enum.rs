@@ -105,6 +105,57 @@ fn timestamp(ticks: u64) -> i64 {
     (ticks as i64).saturating_sub(116_444_736_000_000_000)
 }
 
+pub(crate) fn hardlink_metadata(path: &Path, identity: u64) -> Option<(u64, u64, i64)> {
+    let path = wide(path);
+    let handle = Handle::new(unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_ALL,
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_BACKUP_SEMANTICS,
+            null_mut(),
+        )
+    })
+    .ok()?;
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { zeroed() };
+    if unsafe { GetFileInformationByHandle(handle.0, &mut info) } == 0 {
+        return None;
+    }
+    let actual = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    if actual != identity
+        || info.dwFileAttributes
+            & (FILE_ATTRIBUTE_DIRECTORY
+                | FILE_ATTRIBUTE_REPARSE_POINT
+                | FILE_ATTRIBUTE_OFFLINE
+                | FILE_ATTRIBUTE_RECALL_ON_OPEN
+                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+            != 0
+    {
+        return None;
+    }
+    let mut standard: FILE_STANDARD_INFO = unsafe { zeroed() };
+    if unsafe {
+        GetFileInformationByHandleEx(
+            handle.0,
+            FileStandardInfo,
+            (&mut standard as *mut FILE_STANDARD_INFO).cast(),
+            size_of::<FILE_STANDARD_INFO>() as u32,
+        )
+    } == 0
+    {
+        return None;
+    }
+    let time = (u64::from(info.ftLastWriteTime.dwHighDateTime) << 32)
+        | u64::from(info.ftLastWriteTime.dwLowDateTime);
+    Some((
+        u64::try_from(standard.EndOfFile).ok()?,
+        u64::try_from(standard.AllocationSize).ok()?,
+        timestamp(time),
+    ))
+}
+
 fn valid_name(s: &[u16]) -> bool {
     !s.is_empty() && s != [46] && s != [46, 46] && !s.iter().any(|c| matches!(c, 0 | 47 | 58 | 92))
 }

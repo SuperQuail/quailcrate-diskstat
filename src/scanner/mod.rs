@@ -2,6 +2,8 @@ mod filter;
 pub mod media_probe;
 mod nt_enum;
 
+pub(crate) use nt_enum::hardlink_metadata;
+
 use crate::vfs::{FileNode, NodeFlags, Shard, Snapshot};
 use crossbeam_deque::{Injector, Steal, Stealer, Worker};
 use parking_lot::Mutex;

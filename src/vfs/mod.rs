@@ -194,6 +194,7 @@ impl Snapshot {
             capacity: None,
         };
         let mut denied = Vec::new();
+        let mut conflicting_links = FxHashSet::default();
         if dedup {
             tree.owners.reserve(total as usize);
         }
@@ -214,7 +215,10 @@ impl Snapshot {
                         .types
                         .intern(tree.names.get(node.name_ref, node.name_len));
                 }
-                tree.account_file(id, tree.identities[id as usize]);
+                let identity = tree.identities[id as usize];
+                if tree.account_file(id, identity) {
+                    conflicting_links.insert(identity);
+                }
             }
             tree.originals.extend(
                 shard
@@ -228,6 +232,28 @@ impl Snapshot {
             tree.nodes[(offsets[w] + i) as usize]
                 .flags
                 .insert(NodeFlags::ACCESS_DENIED);
+        }
+        // Directory entries for the same NTFS file can disagree even at equal write times.
+        // Resolve size conflicts from the open file after all shard paths are available.
+        for identity in conflicting_links {
+            let owner = tree.owners[&identity];
+            for id in std::iter::once(owner).chain(tree.duplicates[&identity].iter().copied()) {
+                if cancelled() {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                if let Some(path) = tree.path(id)
+                    && let Some((logical, alloc, mtime)) =
+                        crate::scanner::hardlink_metadata(&path, identity)
+                {
+                    let node = &mut tree.nodes[owner as usize];
+                    tree.types.subtract(node.ext_id, node.alloc_size);
+                    node.logical_size = logical;
+                    node.alloc_size = alloc;
+                    node.mtime_unix = mtime;
+                    tree.types.add(node.ext_id, alloc);
+                    break;
+                }
+            }
         }
         for (identity, links) in &tree.duplicates {
             let owner = tree.nodes[tree.owners[identity] as usize];
@@ -256,10 +282,10 @@ impl Snapshot {
         self.nodes[parent].first_child = id;
     }
 
-    fn account_file(&mut self, id: u32, identity: u64) {
+    fn account_file(&mut self, id: u32, identity: u64) -> bool {
         let node = &mut self.nodes[id as usize];
         if node.is_dir() || node.is_pseudo() {
-            return;
+            return false;
         }
         if self.dedup && identity != 0 {
             use std::collections::hash_map::Entry;
@@ -270,6 +296,8 @@ impl Snapshot {
                     node.alloc_size = 0;
                     // NTFS can retain stale directory-entry sizes on older links to the same file.
                     let primary = &mut self.nodes[*owner.get() as usize];
+                    let size_conflict = observed.logical_size != primary.logical_size
+                        || observed.alloc_size != primary.alloc_size;
                     if observed.mtime_unix > primary.mtime_unix {
                         self.types.subtract(primary.ext_id, primary.alloc_size);
                         primary.alloc_size = observed.alloc_size;
@@ -278,7 +306,7 @@ impl Snapshot {
                         self.types.add(primary.ext_id, primary.alloc_size);
                     }
                     self.duplicates.entry(identity).or_default().push(id);
-                    return;
+                    return size_conflict;
                 }
                 Entry::Vacant(entry) => {
                     entry.insert(id);
@@ -286,6 +314,7 @@ impl Snapshot {
             }
         }
         self.types.add(node.ext_id, node.alloc_size);
+        false
     }
 
     fn reduce_dir(&mut self, id: u32, kids: &mut Vec<u32>) {

@@ -145,7 +145,8 @@ fn rescan_reconciles_external_hardlinks_and_preserves_other_ids() {
     let root = Fixture::new();
     let folder = root.0.join("sub");
     fs::create_dir(&folder).unwrap();
-    fs::write(root.0.join("original.bin"), vec![42; 16384]).unwrap();
+    let original = root.0.join("original.bin");
+    fs::write(&original, vec![42; 16384]).unwrap();
     let mut before = analyze(&root.0);
     let target = before
         .children(0)
@@ -155,17 +156,26 @@ fn rescan_reconciles_external_hardlinks_and_preserves_other_ids() {
         .children(0)
         .find(|&id| !before.get(id).unwrap().is_dir())
         .unwrap();
-    fs::hard_link(root.0.join("original.bin"), folder.join("alias.log")).unwrap();
-    fs::write(folder.join("alias.log"), vec![3; 32768]).unwrap();
+    let alias = folder.join("alias.log");
+    fs::hard_link(&original, &alias).unwrap();
     fs::write(folder.join("new.mp4"), vec![7; 8192]).unwrap();
-    before.replace(target, analyze(&folder)).unwrap();
-    assert_eq!(before.path(outside).unwrap(), root.0.join("original.bin"));
-    assert_eq!(before.get(outside).unwrap().logical_size, 32768);
-    assert_eq!(before.get(target).unwrap().subtree_files, 2);
-    assert_eq!(
-        before.get(0).unwrap().alloc_size,
-        analyze(&root.0).get(0).unwrap().alloc_size
-    );
+    for size in [32768, 4096] {
+        fs::write(&alias, vec![3; size]).unwrap();
+        before.replace(target, analyze(&folder)).unwrap();
+        let full = analyze(&root.0);
+        let full_original = full
+            .children(0)
+            .find(|&id| full.name(id) == "original.bin")
+            .unwrap();
+        assert_eq!(before.path(outside).unwrap(), original);
+        assert_eq!(before.get(outside).unwrap().logical_size, size as u64);
+        assert_eq!(full.get(full_original).unwrap().logical_size, size as u64);
+        assert_eq!(before.get(target).unwrap().subtree_files, 2);
+        assert_eq!(
+            before.get(0).unwrap().alloc_size,
+            full.get(0).unwrap().alloc_size
+        );
+    }
     before.remove(target).unwrap();
     assert_eq!((before.child_count(0), before.extensions().len()), (1, 1));
     assert_eq!(

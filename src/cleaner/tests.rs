@@ -378,6 +378,8 @@ fn cleanup_guard_observes_a_process_starting_and_exiting_after_analysis() {
     use std::fs;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
+    use std::thread;
+    use std::time::{Duration, Instant};
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
     let fixture_name = format!("qc-cleaner-guard-test-{}", std::process::id());
@@ -437,13 +439,27 @@ fn cleanup_guard_observes_a_process_starting_and_exiting_after_analysis() {
     }
     let active = blocked();
     assert!(child.wait().unwrap().success());
+    // Waiting observes termination. Close our handle so Windows can retire the process entry.
+    drop(child);
     fs::remove_file(target).unwrap();
-    let after = blocked();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let cleared = loop {
+        if blocked().is_empty() {
+            break true;
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
     fs::remove_file(file).unwrap();
     fs::remove_dir(fixture).unwrap();
     assert!(before.is_empty());
     assert!(active.contains(&id));
-    assert!(after.is_empty());
+    assert!(
+        cleared,
+        "exited process still blocks cleanup after two seconds"
+    );
 }
 
 #[test]

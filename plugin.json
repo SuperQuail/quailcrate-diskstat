@@ -5,7 +5,7 @@
   "id": "superquail.diskstat",
   "name": "Storage Cleaner",
   "description": "Review caches, large files and folder usage. Recycle or permanently delete selected items.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "runtime": "dll",
   "entry": "diskstat.dll",
   "platform": "windows/amd64",
